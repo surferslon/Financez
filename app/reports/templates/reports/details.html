@@ -10,7 +10,11 @@
         </tr>
     {% endfor %}
     <tr>
-        <td></td>
+        <td>
+            <a onclick="detailsOnClick(event)" data-accid="{{ acc_id }}" data-period="{{ period }}" data-url="{% url 'reports:report_entries' %}">
+                ----
+            </a>
+        </td>
         <td>{{ total|floatformat:2 }}</td>
     </tr>
 </table>

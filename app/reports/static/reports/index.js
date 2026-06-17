@@ -1,5 +1,6 @@
 let checkedAccs = [];
 
+
 function detailsOnClick(event) {
     const { url, accid, period } = event.target.dataset;
     const params = new URLSearchParams({ accid, period });
@@ -236,25 +237,30 @@ class Chart {
             this._drawPeriod(period, periodVals, periodIncs, periodExps, maxValue)
             periodDiv.appendChild(periodIncs);
             periodDiv.appendChild(periodExps);
-            chartArea.appendChild(periodDiv);
+            this.chartArea.appendChild(periodDiv);
         }
     }
 }
 
-function buildChart(init=true) {
+function buildChart(init = true) {
     const data_url = document.getElementById("chartContainer").dataset.url;
-    fetch([
+    const periodFrom = document.querySelector('#period-from').value;
+    const periodTo = document.querySelector('#period-to').value;
+    const viewMode = document.querySelector('input[name="view_mode"]:checked').value;
+    const url = [
         data_url,
-        '?period-from=', document.querySelector('#period-from').value,
-        '&period-to=', document.querySelector('#period-to').value,
-        '&group_all=', document.querySelector('#group_all').checked
-    ].join(""))
-    .then(response => response.json())
-    .then(resp_json => new Chart(resp_json, init));
+        '?period-from=', periodFrom,
+        '&period-to=', periodTo,
+        '&view_mode=', viewMode
+    ].join('');
+    fetch(url)
+        .then(response => response.json())
+        .then(resp_json => new Chart(resp_json, init));
 }
 
 document.addEventListener("DOMContentLoaded", function() {
-    document.querySelector('#update-report').addEventListener("click", () => {buildChart(false)});
+    document.querySelector('#update-report').addEventListener("click", () => { buildChart(false); });
+    document.querySelectorAll('input[name="view_mode"]').forEach(r => { r.addEventListener('change', () => buildChart(false)); });
     document.querySelector('#modal-background').addEventListener("click", function(event) {
         document.querySelector('#modal-background').style.display = 'none';
         document.querySelector('#report_details').style.display = 'none';

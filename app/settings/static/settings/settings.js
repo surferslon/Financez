@@ -31,13 +31,12 @@ function changeSection(section){
             item.classList.remove('set-menu-item-active');
         }
     })
-    if (section === 'general') {
-        document.querySelector('#general-settings').style.display = 'block';
-        document.querySelector('#account-settings').style.display = 'none';
-    }
-    else {
-        document.querySelector('#general-settings').style.display = 'none';
-        document.querySelector('#account-settings').style.display = 'block';
+    document.querySelectorAll('[id^="section-"]').forEach(sec => {
+        sec.hidden = true;
+    });
+    const block = document.getElementById(`section-${section}`);
+    if (block) {
+        block.hidden = false;
     }
 }
 

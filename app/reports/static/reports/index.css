@@ -36,19 +36,26 @@
     display: none;
     justify-content: center;
 }
-.reposrt-details-wrapper {
+.report-details-wrapper {
     width: 80%;
+}
+.report-details-wrapper hr {
+    width: 100%;
+}
+.report-details-wrapper label {
+    display: block;
+    padding-bottom: 5px;
 }
 .report-details-header {
     display: grid;
-    grid-template-columns: 20% 20% 60%;
-    background-color: #FFF;
-    border-bottom: 1px solid #dbdbdb;
+    grid-template-columns: 1fr 1fr 1fr 1fr 3fr;
+    column-gap: 8px;
 }
 .report-details-entries {
-   display: grid;
-   grid-template-columns: 20% 20% 60%;
-   height: 5px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr 3fr;
+    column-gap: 8px;
+    padding: 1px;
 }
 .report_block {
     background-color: white;

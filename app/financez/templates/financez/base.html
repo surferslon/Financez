@@ -22,13 +22,16 @@
                 <div class="logo-wrapper">
                     <img style="height: 35px;" src="{% static 'financez/logo.png' %}"/>
                 </div>
-                <a href="{% url 'main' %}" class="menu-item">
+                <a href="{% url 'main' %}"
+                class="menu-item {% if request.resolver_match.url_name == 'main' %}menu-item-active{% endif %}">
                     {% trans 'Main' %}
                 </a>
-                <a href="{% url 'entries:index' %}" class="menu-item">
-                    {% trans 'Entries'%}
+                <a href="{% url 'entries:index' %}"
+                class="menu-item {% if request.resolver_match.url_name == 'entries:index' or request.resolver_match.namespace == 'entries' %}menu-item-active{% endif %}">
+                    {% trans 'Entries' %}
                 </a>
-                <a href="{% url 'settings' 'general' %}" class="menu-item">
+                <a href="{% url 'settings' 'general' %}"
+                class="menu-item {% if request.resolver_match.url_name == 'settings' %}menu-item-active{% endif %}">
                     {% trans 'Settings' %}
                 </a>
                 <div style="text-align: center;">

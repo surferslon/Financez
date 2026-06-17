@@ -11,12 +11,17 @@ class SettingsView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        section = kwargs.get("section")
+        section = kwargs.get("section", "general")
         user = self.request.user
         context["current_cur"] = Currency.objects.get(user=user, selected=True)
         context["currencies"] = Currency.objects.filter(user=user)
         context["new_cur_form"] = NewCurForm
-        context["account_list"] = make_account_tree(user, section)
-        context["available_parents"] = Account.objects.filter(results=section, parent=None, user=user).values("pk", "name")
+        context["account_list_assets"] = make_account_tree(user, "ast")
+        context["account_list_plans"] = make_account_tree(user, "pln")
+        context["account_list_debts"] = make_account_tree(user, "dbt")
+        context["account_list_incomes"] = make_account_tree(user, "inc")
+        context["account_list_expenses"] = make_account_tree(user, "exp")
+        context["available_parents"] = Account.objects.filter(parent=None, user=user).values("pk", "name")
         context["new_acc_form"] = NewAccForm(section=section, user=user)
+        context["section"] = section
         return context

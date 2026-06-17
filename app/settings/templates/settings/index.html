@@ -2,6 +2,9 @@
 {% load static %}
 {% load i18n %}
 
+{% block scripts %}
+    <script src="{% static 'settings/settings.js' %}"></script>
+{% endblock %}
 
 {% block extra_styles %}
     <link rel="stylesheet" type="text/css" href="{% static 'settings/settings.css' %}">
@@ -21,59 +24,17 @@
                 <a class="set-menu-item" id="menu-expenses">{% trans 'Expenses' %}</a>
             </div>
 
-            <div class='settings-block' id="general-settings">
-                <div class='settings-row'>
-                    <div>
-                        {% trans 'Currency' %}
-                        <a href='#' id="add-currency-button"> + </a>
-                    </div>
-                    <div class='currencies-list' data-url="{% url 'change_cur' %}">
-                        {% for cur in currencies %}
-                            <div class="currency-row" >
-                                <div data-curid="{{ cur.id }}" class="cur-button {% if cur.selected %} font-bold {% endif %}" >
-                                    {{ cur }}
-                                </div>
-                            </div>
-                        {% endfor %}
-                    </div>
-                </div>
-                <div class='settings-row'>
-                    <div>
-                        {% trans 'UI Language' %}
-                    </div>
-                    <div>
-                        {% get_available_languages as LANGUAGES %}
-                        {% get_current_language as LANGUAGE_CODE %}
-                        <form id="language-form" action="{% url 'set_language' %}" method="post">
-                            {% csrf_token %}
-                            <input name="next" type="hidden" value="{% url 'settings' 'general' %}" />
-                            <select name="language" id="language-selector" value="{{ LANGUAGE_CODE }}">
-                                {% for lang in LANGUAGES %}
-                                    <option value="{{ lang.0 }}" {% if lang.0 == LANGUAGE_CODE %} selected {% endif %}>{{ lang.1 }}</option>
-                                {% endfor %}
-                            </select>
-                        </form>
-                    </div>
-                </div>
-                <div class="settings-row">
-                    <form id="logout-form" method="post" action="{% url 'logout' %}">
-                        {% csrf_token %}
-                        <button type="submit">{% translate "Log out" %}</button>
-                    </form>
-                </div>
-            </div>
+            {% include 'settings/settings_block_general.html' with block_id='section-general' %}
 
-            <div class="acc-tree" id="account-settings" hidden>
-                <div class="acc-tree-row-header">
-                    <div class="acc-tree-header">{% trans 'Name' %}</div>
-                    <div class="acc-tree-header">{% trans 'Parent' %}</div>
-                    <div class="acc-tree-header">{% trans 'Order' %}</div>
-                    <div class="acc-tree-header">{% trans 'Type' %}</div>
-                    <div class="acc-tree-header">{% trans 'Results' %}</div>
-                    <button id="new-acc-button"> + </button>
-                </div>
-                {% include 'accounts/account_settings.html' with account_list=account_list padding=0 %}
-            </div>
+            {% include 'settings/settings_block_accounts.html' with block_id='section-assets' account_list=account_list_assets %}
+
+            {% include 'settings/settings_block_accounts.html' with block_id='section-plans' account_list=account_list_plans %}
+
+            {% include 'settings/settings_block_accounts.html' with block_id='section-debts' account_list=account_list_debts %}
+
+            {% include 'settings/settings_block_accounts.html' with block_id='section-incomes' account_list=account_list_incomes %}
+
+            {% include 'settings/settings_block_accounts.html' with block_id='section-expenses' account_list=account_list_expenses %}
 
         </div>
     </div>
@@ -106,7 +67,3 @@
 
 {% endblock %}
 
-
-{% block scripts %}
-    <script src="{% static 'settings/settings.js' %}"></script>
-{% endblock %}

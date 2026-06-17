@@ -26,10 +26,12 @@
                 <button id="update-report"> {% trans 'Update' %} </button>
             </div>
             <div class="settings-row">
-                <input class="checkbx" type="checkbox" name="group_all" id="group_all">
-                <label class="settings-item" for="group_all">Group all</label>
-                <input class="checkbx" type="checkbox" name="group_details" id="group_details">
-                <label class="settings-item" for="group_details">Group details</label>
+                <input class="checkbx" type="radio" name="view_mode" id="view_year" value="year" checked>
+                <label class="settings-item" for="view_year">Year</label>
+                <input class="checkbx" type="radio" name="view_mode" id="view_month" value="month">
+                <label class="settings-item" for="view_month">Month</label>
+                <input class="checkbx" type="radio" name="view_mode" id="view_all" value="all">
+                <label class="settings-item" for="view_all">All</label>
             </div>
         </div>
 

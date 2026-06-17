@@ -12,10 +12,7 @@ class Account(models.Model):
     RESULT_EXPENSES = "exp"
     RESULT_DEBTS = "dbt"
     RESULT_PLANS = "pln"
-    ACC_TYPES = (
-        (TYPE_ACTIVE, _("active")),
-        (TYPE_PASSIVE, _("passive")),
-    )
+    ACC_TYPES = ((TYPE_ACTIVE, _("active")), (TYPE_PASSIVE, _("passive")))
     RESULT_TYPES = (
         (RESULT_ASSETS, _("assets")),
         (RESULT_INCOMES, _("incomes")),

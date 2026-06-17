@@ -81,6 +81,10 @@ footer {
     align-items: center;
     justify-content: center;
 }
+.menu-item-active {
+    border-bottom: 1px solid rgb(157, 157, 157);
+    margin-bottom: -1px;
+}
 .row {
     display: flex;
     justify-content: center;

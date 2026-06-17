@@ -1,0 +1,48 @@
+{% load static %}
+{% load i18n %}
+
+<div id="{{ block_id }}" class='settings-block'>
+
+    <div class='settings-row'>
+        <div>
+            {% trans 'Currency' %}
+            <a href='#' id="add-currency-button"> + </a>
+        </div>
+        <div class='currencies-list' data-url="{% url 'change_cur' %}">
+            {% for cur in currencies %}
+                <div class="currency-row" >
+                    <div data-curid="{{ cur.id }}" class="cur-button {% if cur.selected %} font-bold {% endif %}" >
+                        {{ cur }}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class='settings-row'>
+        <div>
+            {% trans 'UI Language' %}
+        </div>
+        <div>
+            {% get_available_languages as LANGUAGES %}
+            {% get_current_language as LANGUAGE_CODE %}
+            <form id="language-form" action="{% url 'set_language' %}" method="post">
+                {% csrf_token %}
+                <input name="next" type="hidden" value="{% url 'settings' 'general' %}" />
+                <select name="language" id="language-selector" value="{{ LANGUAGE_CODE }}">
+                    {% for lang in LANGUAGES %}
+                        <option value="{{ lang.0 }}" {% if lang.0 == LANGUAGE_CODE %} selected {% endif %}>{{ lang.1 }}</option>
+                    {% endfor %}
+                </select>
+            </form>
+        </div>
+    </div>
+
+    <div class="settings-row">
+        <form id="logout-form" method="post" action="{% url 'logout' %}">
+            {% csrf_token %}
+            <button type="submit">{% translate "Log out" %}</button>
+        </form>
+    </div>
+
+</div>

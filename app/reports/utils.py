@@ -1,11 +1,20 @@
-from datetime import datetime
+from datetime import datetime, date
 
 
 def parse_dates(period):
-    period_from = datetime.strptime(period, "%Y.%m")
-    if period_from.month == 12:
-        period_to = period_from.replace(year=period_from.year + 1, month=1, day=1)
+    period = str(period)
+    if period.lower() == "total":
+        return date(1970, 1, 1), date.today()
+    if len(period) == 4 and period.isdigit():
+        year = int(period)
+        period_from = date(year, 1, 1)
+        period_to = date(year + 1, 1, 1)
+        return period_from, period_to
+    dt = datetime.strptime(period, "%Y.%m")
+    period_from = date(dt.year, dt.month, 1)
+    if dt.month == 12:
+        period_to = date(dt.year + 1, 1, 1)
     else:
-        period_to = period_from.replace(month=period_from.month + 1, day=1)
+        period_to = date(dt.year, dt.month + 1, 1)
 
     return period_from, period_to

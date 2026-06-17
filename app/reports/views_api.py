@@ -35,9 +35,8 @@ class ReportDataView(APIView):
         period_from, period_to = self._clean_period_filters(request)
         user = request.user
         currency = self._get_user_currency(user)
-        aggregator = self.aggregator_class(
-            user, currency, period_from, period_to, group_by_parent=True, group_all=request.GET.get("group_all") == "true"
-        )
+        view_mode = request.GET.get("view_mode", "month")
+        aggregator = self.aggregator_class(user, currency, period_from, period_to, view_mode=view_mode)
         aggregator.aggregate()
         return Response(aggregator.dict())
 
@@ -51,7 +50,11 @@ class ReportDetailsView(APIView):
         period_from, period_to = parse_dates(period)
         aggr = self.acc_aggregator(request.user, acc_id, period_from, period_to)
         aggr.aggregate()
-        return TemplateResponse(request, 'reports/details.html', {'results': aggr.results, 'total': aggr.total, 'period': period})
+        return TemplateResponse(
+            request,
+            'reports/details.html',
+            {'results': aggr.results, 'total': aggr.total, 'period': period, 'acc_id': acc_id}
+        )
 
 
 class ReportEntriesView(View):
@@ -62,10 +65,14 @@ class ReportEntriesView(View):
         params = {
             "currency": Currency.objects.get(user=request.user, selected=True),
             "user": request.user,
-            'date__gte': period_from,
-            'date__lt': period_to,
+            "date__gte": period_from,
+            "date__lt": period_to,
         }
-        qs = Entry.objects.filter(Q(acc_cr=acc) | Q(acc_dr=acc), **params).order_by("-date")
+        if acc.acc_type == Account.TYPE_ACTIVE:
+            entries_filter = Q(acc_dr=acc) | Q(acc_dr__parent=acc)
+        else:
+            entries_filter = Q(acc_cr=acc) | Q(acc_cr__parent=acc)
+        qs = Entry.objects.filter(entries_filter, **params).order_by("-date")
         return TemplateResponse(
             request,
             "reports/entries.html",

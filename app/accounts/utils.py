@@ -24,12 +24,11 @@ def make_account_tree(user, section=None):
             .values("pk", "parent_id", "name", "order", "acc_type", "results")
             .order_by("order")
         )
-        acc_list = [acc for acc in accounts]
-        return add_subaccounts(acc_list, filter(lambda x: x["parent_id"] is None, acc_list))
     else:
         accounts = Account.objects.filter(user=user).values("pk", "parent_id", "name", "order", "results").order_by("order")
-        acc_list = [acc for acc in accounts]
-        return add_subaccounts(acc_list, filter(lambda x: x["parent_id"] is None, acc_list))
+
+    acc_list = list(accounts)
+    return add_subaccounts(acc_list, filter(lambda x: x["parent_id"] is None, acc_list))
 
 
 def calculate_taxes(year, quarter=None):
