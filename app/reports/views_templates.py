@@ -1,19 +1,13 @@
 from datetime import date, datetime
 
 from accounts.models import Account, AccountBalance
-from currencies.models import Currency
+from currencies.utils import get_selected_currency
 from django.db.models import Q
 from django.views.generic import TemplateView
 
 
 class MainView(TemplateView):
     template_name = "reports/index.html"
-
-    def _get_user_currency(self, user):
-        try:
-            return Currency.objects.get(user=user, selected=True)
-        except Currency.DoesNotExist:
-            return None
 
     def _get_accounts_balances(self, user, currency):
         return (
@@ -35,15 +29,9 @@ class MainView(TemplateView):
     def get_context_data(self, **kwargs):
         context = super(MainView, self).get_context_data(**kwargs)
         user = self.request.user
-        currency = self._get_user_currency(user)
+        currency = get_selected_currency(user)
         self._get_period_filter(context)
         context["current_cur"] = currency
         context["results_queryset"] = self._get_accounts_balances(user, currency)
-        context["result_types"] = {
-            "assets": Account.RESULT_ASSETS,
-            "debts": Account.RESULT_DEBTS,
-            "plans": Account.RESULT_PLANS,
-            "incomes": Account.RESULT_INCOMES,
-            "expenses": Account.RESULT_EXPENSES,
-        }
+        context["result_types"] = Account.TEMPLATE_RESULT_TYPES
         return context

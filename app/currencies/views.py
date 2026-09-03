@@ -3,17 +3,16 @@ from currencies.models import Currency
 from currencies.serializers import CurrencySerializer
 from django.urls import reverse
 from django.views.generic import CreateView
+from financez.mixins import OwnedByUserMixin
 from rest_framework.generics import ListAPIView, UpdateAPIView
 
 
-class CurrenciesListView(ListAPIView):
+class CurrenciesListView(OwnedByUserMixin, ListAPIView):
     serializer_class = CurrencySerializer
-
-    def get_queryset(self):
-        return Currency.objects.filter(user=self.request.user)
+    queryset = Currency.objects.all()
 
 
-class CurrenciesSetView(UpdateAPIView):
+class CurrenciesSetView(OwnedByUserMixin, UpdateAPIView):
     serializer_class = CurrencySerializer
     queryset = Currency.objects.all()
 

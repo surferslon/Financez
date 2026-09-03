@@ -25,3 +25,11 @@ class EntryCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Entry
         exclude = ("user", "currency")
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        for field in ("acc_dr", "acc_cr"):
+            acc = attrs.get(field)
+            if acc and acc.user_id != user.id:
+                raise serializers.ValidationError({field: "Invalid account."})
+        return attrs

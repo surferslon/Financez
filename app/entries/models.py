@@ -3,7 +3,7 @@ from currencies.models import Currency
 from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Sum
-from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as _
 
 
 def update_balance(acc, currency):

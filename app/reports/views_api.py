@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from accounts.models import Account
 from currencies.models import Currency
+from currencies.utils import get_selected_currency
 from django.db.models import Q, Sum
 from django.template.response import TemplateResponse
 from django.views import View
@@ -25,16 +26,10 @@ class ReportDataView(APIView):
             period_to = datetime.strptime(period_to, "%Y-%m-%d")
         return period_from, period_to
 
-    def _get_user_currency(self, user):
-        try:
-            return Currency.objects.get(user=user, selected=True)
-        except Currency.DoesNotExist:
-            return None
-
     def get(self, request):
         period_from, period_to = self._clean_period_filters(request)
         user = request.user
-        currency = self._get_user_currency(user)
+        currency = get_selected_currency(user)
         view_mode = request.GET.get("view_mode", "month")
         aggregator = self.aggregator_class(user, currency, period_from, period_to, view_mode=view_mode)
         aggregator.aggregate()
@@ -60,7 +55,7 @@ class ReportDetailsView(APIView):
 class ReportEntriesView(View):
     def get(self, request, *args, **kwargs):
         acc_id = request.GET.get("accid")
-        acc = Account.objects.get(id=acc_id)
+        acc = Account.objects.get(id=acc_id, user=request.user)
         period_from, period_to = parse_dates(request.GET.get("period"))
         params = {
             "currency": Currency.objects.get(user=request.user, selected=True),

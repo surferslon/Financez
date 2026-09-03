@@ -4,12 +4,11 @@ from django.utils.translation import gettext_lazy as _
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-SECRET_KEY = "l@6boni%5$tg*dzta%6fellmleoum4g*p-1#q64g3hi-0&1@!n"
+SECRET_KEY = os.environ.get("SECRET_KEY", "django-insecure-dev-only-key-CHANGE-ME-in-production")
 
-# DEBUG = bool(os.environ['DEBUG'])
-DEBUG = True
+DEBUG = os.environ.get("DEBUG", "True") == "True"
 
-ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
+ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
 DATE_FORMAT = "YYYY-MM-DD"
 
@@ -24,17 +23,16 @@ INSTALLED_APPS = [
     "rest_framework",
     "financez.apps.FinancezConfig",
     "currencies.apps.CurrenciesConfig",
-    "registration.apps.RegistrationConfig",  # to be removed
-    "users.apps.UsersConfig",
+    "registration.apps.RegistrationConfig",
     "accounts.apps.AccountsConfig",
     "entries.apps.EntriesConfig",
     "reports.apps.ReportsConfig",
     "settings.apps.SettingsConfig",
 ]
 
-CORS_ORIGIN_ALLOW_ALL = True
+CORS_ALLOWED_ORIGINS = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost").split(",")
 CORS_ALLOW_CREDENTIALS = True
-CSRF_TRUSTED_ORIGINS = ["http://localhost:3000", "http://localhost"]
+CSRF_TRUSTED_ORIGINS = os.environ.get("CSRF_TRUSTED_ORIGINS", "http://localhost:3000,http://localhost").split(",")
 
 CSRF_COOKIE_NAME = "csrftoken"
 # CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"

@@ -1,7 +1,7 @@
 from currencies.models import Currency
 from django.contrib.auth.models import User
 from django.db import models
-from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy as _
 
 
 class Account(models.Model):
@@ -20,6 +20,13 @@ class Account(models.Model):
         (RESULT_DEBTS, _("debts")),
         (RESULT_PLANS, _("planning")),
     )
+    TEMPLATE_RESULT_TYPES = {
+        "assets": RESULT_ASSETS,
+        "debts": RESULT_DEBTS,
+        "plans": RESULT_PLANS,
+        "incomes": RESULT_INCOMES,
+        "expenses": RESULT_EXPENSES,
+    }
     name = models.CharField(max_length=255)
     order = models.IntegerField(blank=True, default=0)
     parent = models.ForeignKey("self", related_name="child", on_delete=models.CASCADE, null=True, blank=True)

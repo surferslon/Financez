@@ -4,6 +4,7 @@ from accounts.models import Account
 from currencies.models import Currency
 from django.db.models import F, Q, Sum
 from entries.models import Entry
+from reports.utils import get_period_results
 
 
 class ChartAccDetails:
@@ -23,7 +24,7 @@ class ChartAccDetails:
             "date__gte": self.period_from,
             "date__lt": self.period_to,
         }
-        acc = Account.objects.get(id=self.acc_id)
+        acc = Account.objects.get(id=self.acc_id, user=self.user)
         if acc.results == Account.RESULT_INCOMES:
             group_field = "acc_cr__name"
             group_id = "acc_cr__id"
@@ -80,36 +81,6 @@ class ChartDataAggregator:
         )
         return qs_inc, qs_exp
 
-    def _get_period_results(self):
-        incomes_sum = (
-            Entry.objects.filter(
-                date__gte=self.period_from,
-                date__lte=self.period_to,
-                user=self.user,
-                acc_cr__results=Account.RESULT_INCOMES,
-                currency=self.currency,
-            )
-            .values("total")
-            .aggregate(sum=Sum("total"))["sum"]
-            or 0
-        )
-        expenses_sum = (
-            Entry.objects.filter(
-                date__gte=self.period_from,
-                date__lte=self.period_to,
-                user=self.user,
-                acc_dr__results=Account.RESULT_EXPENSES,
-                currency=self.currency,
-            )
-            .values("total")
-            .aggregate(sum=Sum("total"))["sum"]
-            or 0
-        )
-        inc_sum = round(incomes_sum, 3)
-        exp_sum = round(expenses_sum, 3)
-        res_sum = round(incomes_sum - expenses_sum, 3)
-        return inc_sum, exp_sum, res_sum
-
     def _create_group_string(self, entr):
         if self.view_mode == "all":
             return "Total"
@@ -163,7 +134,7 @@ class ChartDataAggregator:
         self._summarize_results("incs", qs_inc)
         self.inc_accounts = self._get_income_accounts()
         self.exp_accounts = self._get_expenses_accounts()
-        self.period_inc, self.period_exp, self.period_sum = self._get_period_results()
+        self.period_inc, self.period_exp, self.period_sum = get_period_results(self.period_from, self.period_to, self.user, self.currency)
 
     def dict(self):
         return {

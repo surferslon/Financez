@@ -20,7 +20,6 @@ urlpatterns = [
     path("changecur/", login_required(settings_views_api.change_currency), name="change_cur"),
     path("delacc/<int:pk>", login_required(acc_views.DelAccView.as_view()), name="del_acc"),
     path("reports/", include("reports.urls")),
-    path("users/", include("users.urls")),
     path("accounts/", include("accounts.urls")),
     path("entries/", include("entries.urls")),
     path("currencies/", include("currencies.urls")),
