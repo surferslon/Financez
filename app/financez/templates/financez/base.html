@@ -35,7 +35,7 @@
                     {% trans 'Settings' %}
                 </a>
                 <div style="text-align: center;">
-                    {{ current_cur }}
+                    {{ current_cur|default_if_none:"" }}
                 </div>
             </div>
         </div>

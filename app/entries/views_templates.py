@@ -1,6 +1,8 @@
 from datetime import date, datetime
 
 from accounts.models import Currency
+from currencies.utils import get_selected_currency
+from django.shortcuts import redirect
 from django.views.generic import CreateView
 from entries.forms import NewEntryForm
 from entries.models import Entry

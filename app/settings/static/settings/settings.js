@@ -41,6 +41,20 @@ function changeSection(section){
 }
 
 
+function preselectAccountType(section) {
+    const types = {
+        assets: ['ast', 'a'],
+        plans: ['pln', 'a'],
+        debts: ['dbt', 'p'],
+        incomes: ['inc', 'p'],
+        expenses: ['exp', 'a'],
+    };
+    const [results, accType] = types[section];
+    document.querySelector('#id_results').value = results;
+    document.querySelector('#id_acc_type').value = accType;
+}
+
+
 function assignListeners() {
     document.querySelectorAll('.set-menu-item').forEach(item => {
         item.addEventListener('click', event => {
@@ -84,10 +98,13 @@ function assignListeners() {
         document.querySelector('#language-form').submit();
     });
 
-    document.querySelector('#new-acc-button').addEventListener('click', function(event) {
-        document.querySelector('#modal-background').style.display = 'flex';
-        document.querySelector('#modal-new-acc').style.display = 'block';
-        document.body.style.overflow = 'hidden';
+    document.querySelectorAll('.new-acc-button').forEach(function(button) {
+        button.addEventListener('click', function(event) {
+            preselectAccountType(button.closest('.acc-tree').id.replace('section-', ''));
+            document.querySelector('#modal-background').style.display = 'flex';
+            document.querySelector('#modal-new-acc').style.display = 'block';
+            document.body.style.overflow = 'hidden';
+        });
     });
 
     document.querySelector('#add-currency-button').addEventListener('click', function(event) {

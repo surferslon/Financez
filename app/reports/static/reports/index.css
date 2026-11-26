@@ -84,3 +84,36 @@
     display: inline-block;
     padding-top: 5px;
 }
+
+#client-sync-modal {
+    border: 1px solid #dbdbdb;
+    padding: 20px;
+    min-width: 40%;
+    max-width: 90%;
+    max-height: 80%;
+    color: inherit;
+}
+#client-sync-modal::backdrop {
+    background: rgba(0, 0, 0, 0.4);
+}
+#client-sync-modal table {
+    width: 100%;
+    border-collapse: collapse;
+}
+#client-sync-modal th, #client-sync-modal td {
+    padding: 4px 8px;
+    text-align: left;
+    border-bottom: 1px solid #dbdbdb;
+    overflow-wrap: anywhere;
+}
+#client-sync-modal .sum {
+    text-align: right;
+    white-space: nowrap;
+}
+#client-sync-modal form {
+    margin-top: 16px;
+    text-align: right;
+}
+#client-sync-modal button {
+    width: 80px;
+}

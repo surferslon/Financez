@@ -12,6 +12,17 @@ ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(","
 
 DATE_FORMAT = "YYYY-MM-DD"
 
+CLIENT_URL = os.environ.get("CLIENT_URL", "")
+CLIENT_SYNC_TOKEN = os.environ.get("CLIENT_SYNC_TOKEN", "")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"default": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "default"}},
+    "loggers": {"entries.services": {"handlers": ["console"], "level": "INFO"}},
+}
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",

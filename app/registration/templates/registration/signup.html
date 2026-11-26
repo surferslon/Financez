@@ -11,6 +11,7 @@
             {{ form.username }}
             {{ form.password1 }}
             {{ form.password2 }}
+            {{ form.currency }}
             <button type="submit" value="Register">{% trans 'Done' %}</button>
             <div class='error-list'>
             {% for field, error in form.errors.items %}

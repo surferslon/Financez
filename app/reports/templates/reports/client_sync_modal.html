@@ -1,0 +1,45 @@
+{% load i18n %}
+
+<dialog id="client-sync-modal">
+    {% if sync_result.imported %}
+        <h3>{% trans 'New entries from client' %}</h3>
+        <table>
+            <tr>
+                <th>{% trans 'Date' %}</th>
+                <th>{% trans 'DR' %}</th>
+                <th>{% trans 'CR' %}</th>
+                <th class="sum">{% trans 'Sum' %}</th>
+                <th>{% trans 'Comment' %}</th>
+            </tr>
+            {% for entry in sync_result.imported %}
+                <tr>
+                    <td>{{ entry.date|date:'Y-m-d' }}</td>
+                    <td>{{ entry.acc_dr.name }}</td>
+                    <td>{{ entry.acc_cr.name }}</td>
+                    <td class="sum">{{ entry.total|floatformat:3 }} {{ entry.currency.name }}</td>
+                    <td>{{ entry.comment }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+    {% endif %}
+
+    {% if sync_result.failed %}
+        <h3>{% trans 'Could not be imported (still on the client)' %}</h3>
+        <table>
+            {% for data in sync_result.failed %}
+                <tr>
+                    <td>{{ data.date }}</td>
+                    <td class="sum">{{ data.total }}</td>
+                    <td>{{ data.comment }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+    {% endif %}
+
+    <form method="dialog">
+        <button>OK</button>
+    </form>
+</dialog>
+<script>
+    document.getElementById("client-sync-modal").showModal();
+</script>

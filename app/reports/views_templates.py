@@ -4,6 +4,7 @@ from accounts.models import Account, AccountBalance
 from currencies.utils import get_selected_currency
 from django.db.models import Q
 from django.views.generic import TemplateView
+from entries.services import ClientSyncService
 
 
 class MainView(TemplateView):
@@ -29,6 +30,8 @@ class MainView(TemplateView):
     def get_context_data(self, **kwargs):
         context = super(MainView, self).get_context_data(**kwargs)
         user = self.request.user
+        if "sync" in self.request.GET:
+            context["sync_result"] = ClientSyncService(user).sync()
         currency = get_selected_currency(user)
         self._get_period_filter(context)
         context["current_cur"] = currency

@@ -19,6 +19,7 @@ class NewAccForm(forms.ModelForm):
         self.fields["name"].label = _("Name")
         self.fields["acc_type"].label = _("Type")
         self.fields["results"].label = _("Results")
+        self.fields["results"].required = True
         self.fields["order"].label = _("Order")
         self.fields["parent"].label = _("Parent")
         if not section:

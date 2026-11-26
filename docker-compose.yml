@@ -4,7 +4,7 @@ services:
         build:
             dockerfile: Dockerfile
         working_dir: /usr/app
-        command: "poetry run gunicorn financez.wsgi:application --bind 0.0.0.0:8000"
+        command: "uv run --no-sync gunicorn financez.wsgi:application --bind 0.0.0.0:8000"
         volumes:
             - ./db:/usr/db
             - static_volume:/srv/static/financez

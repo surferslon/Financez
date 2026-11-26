@@ -3,6 +3,7 @@ from accounts.models import Account
 from accounts.utils import make_account_tree
 from currencies.forms import NewCurForm
 from currencies.models import Currency
+from currencies.utils import get_selected_currency
 from django.views.generic import TemplateView
 
 
@@ -13,7 +14,7 @@ class SettingsView(TemplateView):
         context = super().get_context_data(**kwargs)
         section = kwargs.get("section", "general")
         user = self.request.user
-        context["current_cur"] = Currency.objects.get(user=user, selected=True)
+        context["current_cur"] = get_selected_currency(user)
         context["currencies"] = Currency.objects.filter(user=user)
         context["new_cur_form"] = NewCurForm
         context["account_list_assets"] = make_account_tree(user, "ast")

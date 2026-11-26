@@ -1,10 +1,9 @@
 FROM python:3.12
 
 ADD ./app /usr/app
-ADD ./pyproject.toml /usr/app
+ADD ./pyproject.toml ./uv.lock /usr/app/
 WORKDIR /usr/app
 
-RUN pip install poetry && poetry install
-RUN pip install gunicorn
+RUN pip install uv && uv sync --locked --no-dev
 
-RUN poetry run python manage.py collectstatic --noinput
+RUN uv run --no-sync python manage.py collectstatic --noinput
