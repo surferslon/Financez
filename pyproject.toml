@@ -5,17 +5,20 @@ description = ""
 authors = [{ name = "serge" }]
 requires-python = ">=3.10"
 dependencies = [
-    "django>=5.2,<6",
-    "django-cors-headers>=3.14,<4",
-    "djangorestframework>=3.16,<4",
-    "gunicorn>=20.1,<21",
+    "sqlalchemy>=2.0.58",
+    "textual>=8.2.8",
 ]
 
 [dependency-groups]
 dev = [
     "ipdb>=0.13.13",
     "isort>=5.13.2",
+    "pytest>=9.2.0",
 ]
 
 [tool.uv]
 package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["app", "."]
+testpaths = ["tests"]

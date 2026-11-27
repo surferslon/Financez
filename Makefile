@@ -1,9 +1,9 @@
+UV_RUN := uv run $(if $(wildcard .env),--env-file ../.env)
+
+.PHONY: run test
+
 run:
-	docker compose up
+	cd app && $(UV_RUN) python -m interface.cli run
 
-build:
-	docker compose build
-	docker compose up
-
-dev:
-	uv run python app/manage.py runserver
+test:
+	uv run pytest

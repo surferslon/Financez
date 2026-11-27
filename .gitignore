@@ -4,3 +4,5 @@
 *.vscode
 .env
 .venv
+*.log
+db/sync.lock
