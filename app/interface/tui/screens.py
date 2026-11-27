@@ -70,19 +70,20 @@ class NewEntryScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static(f"New entry in {self.currency.name}", classes="title", markup=False)
-        yield Input(value=date.today().isoformat(), placeholder="date, YYYY-MM-DD", id="date")
-        labels = [label for _, label in self.accounts]
-        with Horizontal():
-            for list_id, title in (("debit", "Debit"), ("credit", "Credit")):
-                with Vertical():
-                    yield Static(title, classes="title")
-                    menu = Menu(labels)
-                    menu.id = list_id
-                    yield menu
-        yield Input(placeholder="total", id="total")
-        yield Input(placeholder="comment", id="comment", max_length=1024)
-        yield Static(id="error", markup=False)
+        with Vertical(id="form"):
+            yield Static(f"New entry in {self.currency.name}", classes="title", markup=False)
+            yield Input(value=date.today().isoformat(), placeholder="date, YYYY-MM-DD", id="date")
+            labels = [label for _, label in self.accounts]
+            with Horizontal():
+                for list_id, title in (("debit", "Debit"), ("credit", "Credit")):
+                    with Vertical():
+                        yield Static(title, classes="title")
+                        menu = Menu(labels)
+                        menu.id = list_id
+                        yield menu
+            yield Input(placeholder="total", id="total")
+            yield Input(placeholder="comment", id="comment", max_length=1024)
+            yield Static(id="error", markup=False)
         yield Footer()
 
     def on_mount(self):

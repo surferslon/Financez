@@ -1,4 +1,5 @@
 import math
+from dataclasses import dataclass
 
 from rich.segment import Segment
 from rich.style import Style
@@ -8,8 +9,9 @@ from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.widget import Widget
-from textual.widgets import DataTable, OptionList, Tree
+from textual.widgets import DataTable, OptionList, Static, Tree
 from textual.widgets.option_list import Option
+from interface.tui.constants import CHART_COLORS, DEFAULT_SYMBOL, SELECTION, SIDES
 
 
 def vim_bindings(first, last, up="cursor_up", down="cursor_down"):
@@ -55,10 +57,38 @@ class Menu(VimOptionList):
             self.replace_option_prompt_at_index(index, Text(f"{marker} {label}"))
 
 
+class SideChooser(Static):
+    can_focus = True
+    BINDINGS = [
+        Binding("j,down", "choose(1)", SIDES[1], key_display="j/↓"),
+        Binding("k,up", "choose(-1)", SIDES[0], key_display="k/↑"),
+        Binding("enter", "open", "Accounts"),
+    ]
+
+    class Chosen(Message):
+        def __init__(self, side):
+            super().__init__()
+            self.side = side
+
+    class Opened(Message):
+        """The user wants to see the accounts of the chosen side."""
+
+    def __init__(self, side=SIDES.index("Expenses"), **kwargs):
+        super().__init__(**kwargs)
+        self.side = side
+
+    def action_choose(self, step):
+        side = min(max(self.side + step, 0), len(SIDES) - 1)
+        if side != self.side:
+            self.side = side
+            self.post_message(self.Chosen(side))
+
+    def action_open(self):
+        self.post_message(self.Opened())
+
+
 class VimTree(Tree):
     BINDINGS = vim_bindings("first", "last")
-
-    # no triangles, only a folded node is marked
     ICON_NODE = "+ "
     ICON_NODE_EXPANDED = ""
 
@@ -89,13 +119,6 @@ def scale_ticks(maximum, count=5):
     return [step * index for index in range(math.ceil(maximum / step) + 1)]
 
 
-# highlighted text looks like the cursor of the tables (see the CSS of the app)
-SELECTION = "on #3a3a3a"
-
-# bars of accounts without a chosen symbol
-DEFAULT_SYMBOL = "#"
-
-
 def bar(value, length, groups):
     """A bar of `length` characters, divided into the symbols of the groups according to their share of `value`."""
     if length <= 0:
@@ -109,11 +132,7 @@ def bar(value, length, groups):
 
 
 class BarChart(Widget):
-    """Horizontal ASCII bars: one line for the incomes and one for the expenses of every month.
-
-    The results are in a column on the right, a scale for the bars is on top.
-    One month is selected, its lines are highlighted.
-    """
+    """Horizontal ASCII bars: one line for the incomes and one for the expenses of every period."""
 
     can_focus = True
 
@@ -122,104 +141,133 @@ class BarChart(Widget):
         Binding("k,up", "select(-1)", "Previous month", key_display="k/↑"),
         Binding("g", "select(-12)", "First month", show=False),
         Binding("G", "select(12)", "Last month", show=False),
-        Binding("enter", "open", "Accounts"),
+        Binding("enter", "open", "Details"),
+        Binding("v", "group", "Months/year"),
     ]
 
     class Opened(Message):
-        """The user wants to see the details of the selected month."""
+        """The user wants to see the details of the selected period."""
+
+    class Grouped(Message):
+        """The user wants the other grouping of the entries."""
 
     class Selected(Message):
-        def __init__(self, month):
+        def __init__(self, period):
             super().__init__()
-            self.month = month
+            self.period = period
 
-    # muted green for the incomes, white for the expenses
-    COLORS = ("#a8d1ae", "#ffffff")
-
-    def __init__(self, selected=0):
+    def __init__(self):
         super().__init__()
-        self.months = []
+        self.periods = []
         self.groups = {}
-        self.selected = selected
+        # the format of the label of a period, its month or its year
+        self.label = "%m"
+        self.selected = 0
 
     def action_open(self):
         self.post_message(self.Opened())
 
+    def action_group(self):
+        self.post_message(self.Grouped())
+
     def action_select(self, step):
-        if self.months:
-            self.selected = min(max(self.selected + step, 0), len(self.months) - 1)
+        if self.periods:
+            self.selected = min(max(self.selected + step, 0), len(self.periods) - 1)
             self.refresh()
             self._show_selection()
 
     def _show_selection(self):
         self._scroll_to_selection()
-        self.post_message(self.Selected(self.months[self.selected].month))
+        self.post_message(self.Selected(self.periods[self.selected].period))
 
     def _scroll_to_selection(self):
         if self.selected == 0:
             # keeps the scale visible
             self.parent.scroll_home(animate=False)
         else:
-            lines = len(self.COLORS)
+            lines = len(CHART_COLORS)
             self.parent.scroll_to_region(Region(0, 2 + self.selected * lines, 1, lines), animate=False, force=True)
 
     def on_resize(self):
         # the size is only known after the layout, and the window can change
-        if self.months:
+        if self.periods:
             self.call_after_refresh(self._scroll_to_selection)
 
-    def show_months(self, months, groups):
-        """`months` are `MonthResult` entities, starting with January.
+    def show_periods(self, periods, groups, label, selected):
+        """`periods` are `PeriodResult` entities, `label` formats the first day of one of them.
 
-        `groups` maps a month to the `GroupTotal` lists of its incomes and expenses.
+        `groups` maps that day to the `GroupTotal` lists of its incomes and expenses, `selected` is the
+        period at the cursor.
         """
-        self.months = list(months)
+        self.periods = list(periods)
         self.groups = groups
+        self.label = label
+        self.selected = min(max(selected, 0), len(self.periods) - 1) if self.periods else 0
         self.refresh(layout=True)
-        if self.months:
+        if self.periods:
             self.call_after_refresh(self._show_selection)
 
     def get_content_height(self, container, viewport, width):
         # two lines for the scale
-        return len(self.months) * len(self.COLORS) + 2 if self.months else 0
+        return len(self.periods) * len(CHART_COLORS) + 2 if self.periods else 0
 
     def render(self):
-        maximum = max((value for month in self.months for value in (month.incomes, month.expenses)), default=0)
-        amount_width = len(f"{maximum:.2f}")
-        result_width = max((len(f"{month.result:.2f}") for month in self.months), default=0)
-        # the rest of the line is taken by month, amount, result and spaces
-        bar_width = max(self.size.width - amount_width - result_width - 9, 1)
-        # fewer ticks in narrow windows, so that their labels do not overlap
-        ticks = scale_ticks(float(maximum), count=max(min(bar_width // 10, 5), 1))
         chart = Text(no_wrap=True)
-        if self.months:
-            chart.append(self._scale(ticks, bar_width))
-        for number, month in enumerate(self.months):
-            for index, (color, value) in enumerate(zip(self.COLORS, (month.incomes, month.expenses))):
-                start = len(chart)
-                length = max(round(float(value) / ticks[-1] * bar_width), 1) if value > 0 else 0
-                chart.append(f"{f' {month.month:%m}' if index == 0 else '':3} ")
-                groups = self.groups.get(month.month, ((), ()))[index]
-                chart.append(bar(value, length, groups).ljust(bar_width), style=color)
-                chart.append(f" {value:>{amount_width}.2f}")
-                if index == 0:
-                    chart.append("   ")
-                    chart.append(f"{month.result:>{result_width}.2f}")
-                if number == self.selected:
-                    # up to the right edge, also the shorter line of the expenses
-                    chart.append(" " * max(self.size.width - (len(chart) - start), 0))
-                    chart.stylize(SELECTION, start, len(chart))
-                chart.append("\n")
-        if self.months:
-            # no empty line at the end
-            chart.right_crop(1)
+        if not self.periods:
+            return chart
+        layout = self._layout()
+        chart.append(self._scale(layout))
+        for number, period in enumerate(self.periods):
+            self._append_period(chart, layout, number, period)
+        chart.right_crop(1)
         return chart
 
-    def _scale(self, ticks, bar_width):
+    def _layout(self):
+        labels = [format(period.period, self.label) for period in self.periods]
+        maximum = max(value for period in self.periods for value in (period.incomes, period.expenses))
+        amount = len(f"{maximum:.2f}")
+        result = max(len(f"{period.result:.2f}") for period in self.periods)
+        label = max(len(text) for text in labels)
+        bars = max(self.size.width - amount - result - label - 7, 1)
+        ticks = scale_ticks(float(maximum), count=max(min(bars // 10, 5), 1))
+        return ChartLayout(labels=labels, label_width=label, bar_width=bars, amount_width=amount, result_width=result, ticks=ticks)
+
+    def _scale(self, layout):
         """The labels of the ticks and the axis below them."""
-        positions = [round(tick / ticks[-1] * bar_width) if ticks[-1] else 0 for tick in ticks]
+        ticks = layout.ticks
+        positions = [round(tick / ticks[-1] * layout.bar_width) if ticks[-1] else 0 for tick in ticks]
         labels, axis = "", ["-"] * (positions[-1] + 1)
         for tick, position in zip(ticks, positions):
-            labels = labels.ljust(position) + f"{tick:g}"
+            labels = f"{labels.ljust(position)}{tick:g}"
             axis[position] = "+"
-        return f"    {labels}\n    {''.join(axis)}\n"
+        indent = layout.label_width + 2
+        return f"{'':{indent}}{labels}\n{'':{indent}}{''.join(axis)}\n"
+
+    def _append_period(self, chart, layout, number, period):
+        for index, (color, value) in enumerate(zip(CHART_COLORS, (period.incomes, period.expenses))):
+            start = len(chart)
+            chart.append(f" {layout.labels[number] if index == 0 else '':{layout.label_width}} ")
+            chart.append(self._bar(layout, period, index, value), style=color)
+            chart.append(f" {value:>{layout.amount_width}.2f}")
+            if index == 0:
+                chart.append(f"   {period.result:>{layout.result_width}.2f}")
+            if number == self.selected:
+                # up to the right edge, also the shorter line of the expenses
+                chart.append(" " * max(self.size.width - (len(chart) - start), 0))
+                chart.stylize(SELECTION, start, len(chart))
+            chart.append("\n")
+
+    def _bar(self, layout, period, index, value):
+        length = max(round(float(value) / layout.ticks[-1] * layout.bar_width), 1) if value > 0 else 0
+        groups = self.groups.get(period.period, ((), ()))[index]
+        return bar(value, length, groups).ljust(layout.bar_width)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChartLayout:
+    labels: list
+    label_width: int
+    bar_width: int
+    amount_width: int
+    result_width: int
+    ticks: list

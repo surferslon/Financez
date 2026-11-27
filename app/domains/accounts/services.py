@@ -7,6 +7,30 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 
+class AccountTree:
+    """The accounts of a user and how they belong together."""
+
+    def __init__(self, db_session, user_id):
+        self.accounts = {a.id: a for a in db_session.scalars(select(AccountModel).where(AccountModel.user_id == user_id))}
+
+    def __getitem__(self, account_id):
+        return self.accounts[account_id]
+
+    def path(self, account_id):
+        """The ids from the main account down to the account."""
+        ids = [account_id]
+        while (parent_id := self.accounts[ids[0]].parent_id) is not None:
+            ids.insert(0, parent_id)
+        return ids
+
+    def main_id(self, account_id):
+        return self.path(account_id)[0]
+
+    def sub_name(self, account_id):
+        """The name of a subaccount below its main account."""
+        return " / ".join(self.accounts[pk].name for pk in self.path(account_id)[1:])
+
+
 def list_account_groups(user):
     query = select(AccountModel).where(AccountModel.user_id == user.id).order_by(AccountModel.order, AccountModel.id)
     with session() as db_session:

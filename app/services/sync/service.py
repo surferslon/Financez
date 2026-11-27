@@ -1,11 +1,8 @@
 import fcntl
-import json
 import logging
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
 
 import settings
 from infra.db import session
@@ -14,51 +11,15 @@ from domains.accounts.models import Account
 from domains.accounts.services import list_account_groups
 from domains.configs.services import list_currencies
 from domains.currencies.models import Currency
-from domains.entries.balances import save_entry
+from domains.entries.balances import update_balance
 from domains.entries.entities import Entry
 from domains.entries.models import Entry as EntryModel
 from domains.entries.validation import EntryRules
 from domains.users.services import password_hash
+from services.sync.api import ClientApi
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
-
-
-class ClientApi:
-    TIMEOUT = 3
-
-    def __init__(self, url, token):
-        self.url = url.rstrip("/")
-        self.token = token
-
-    def is_secure(self):
-        """Password hashes must not travel unencrypted over the network."""
-        parts = urlsplit(self.url)
-        return parts.scheme == "https" or parts.hostname in ("localhost", "127.0.0.1")
-
-    def put_user(self, username, data):
-        self._call("PUT", self._user_path(username), data)
-
-    def get_entries(self, username):
-        return self._call("GET", f"{self._user_path(username)}/entries")
-
-    def delete_entries(self, username, ids):
-        self._call("POST", f"{self._user_path(username)}/entries/delete", {"ids": ids})
-
-    def _user_path(self, username):
-        return f"/api/users/{quote(username, safe='')}"
-
-    def _call(self, method, path, payload=None):
-        request = Request(
-            self.url + path,
-            data=None if payload is None else json.dumps(payload).encode(),
-            method=method,
-            headers={"Content-Type": "application/json"},
-        )
-        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
-        with urlopen(request, timeout=self.TIMEOUT) as response:
-            body = response.read()
-        return json.loads(body) if body else None
 
 
 @dataclass
@@ -125,7 +86,6 @@ class ClientSyncService:
         try:
             self.on_progress(message)
         except Exception:
-            # Showing the progress must not abort the exchange, imported entries would stay on the client
             logger.exception("Could not report the progress of the sync")
 
     def _exchange_with_client(self, username, result):
@@ -133,21 +93,24 @@ class ClientSyncService:
         data = self._user_data()
         self.api.put_user(username, data)
         logger.info("Sent user %r with %d accounts, %d currencies", username, len(data["accounts"]), len(data["currencies"]))
-        imported_ids = []
         self._progress("receiving entries")
         entries = self.api.get_entries(username)
         logger.info("Received %d entries", len(entries))
+        accounts, currencies = self._owned_ids()
+        models = []
         for number, data in enumerate(entries, 1):
             self._progress(f"importing entry {number} of {len(entries)}")
             try:
-                result.imported.append(self._import_entry(data))
-                imported_ids.append(data["id"])
-                logger.info("Imported client entry %s as entry %s", data["id"], result.imported[-1].id)
+                models.append((data["id"], self._entry_model(data, accounts, currencies)))
             except Exception:
                 result.failed.append(data)
                 logger.exception("Could not import client entry %s", data.get("id"))
-        # Only delete after the entries are committed here
-        if imported_ids:
+        if models:
+            result.imported = self._save([model for _, model in models], accounts)
+            for (client_id, _), entry in zip(models, result.imported):
+                logger.info("Imported client entry %s as entry %s", client_id, entry.id)
+            # Only delete after the entries are committed here
+            imported_ids = [client_id for client_id, _ in models]
             self._progress("removing the imported entries from the client")
             self.api.delete_entries(username, imported_ids)
             logger.info("Removed %d imported entries from the client", len(imported_ids))
@@ -165,28 +128,48 @@ class ClientSyncService:
             yield {"id": account.id, "name": account.name, "group": group, "depth": depth}
             yield from self._flatten(account.children, group, depth + 1)
 
-    def _import_entry(self, data):
-        date = EntryRules.date(data["date"])
-        total = EntryRules.total(data["total"])
-        comment = EntryRules.comment(data["comment"])
+    def _owned_ids(self):
+        """The names of the accounts of the user by id, and the ids of their currencies."""
         with session() as db_session:
-            account_dr = self._owned(db_session, Account, data["acc_dr"])
-            account_cr = self._owned(db_session, Account, data["acc_cr"])
-            currency = self._owned(db_session, Currency, data["currency"])
-            model = EntryModel(
-                user_id=self.user.id,
-                date=date,
-                acc_dr_id=account_dr.id,
-                acc_cr_id=account_cr.id,
-                currency_id=currency.id,
-                total=total,
-                comment=comment,
-            )
-            save_entry(db_session, model)
-            return Entry(id=model.id, date=date, debit=account_dr.name, credit=account_cr.name, total=total, comment=comment)
+            accounts = {a.id: a.name for a in db_session.scalars(select(Account).where(Account.user_id == self.user.id))}
+            return accounts, set(db_session.scalars(select(Currency.id).where(Currency.user_id == self.user.id)))
 
-    def _owned(self, db_session, model_class, pk):
-        model = db_session.scalar(select(model_class).where(model_class.id == int(pk), model_class.user_id == self.user.id))
-        if model is None:
-            raise ValidationError(f"Unknown {model_class.__name__.lower()}: {pk!r}")
-        return model
+    def _entry_model(self, data, accounts, currencies):
+        return EntryModel(
+            user_id=self.user.id,
+            date=EntryRules.date(data["date"]),
+            acc_dr_id=self._owned_id(data["acc_dr"], accounts, "account"),
+            acc_cr_id=self._owned_id(data["acc_cr"], accounts, "account"),
+            currency_id=self._owned_id(data["currency"], currencies, "currency"),
+            total=EntryRules.total(data["total"]),
+            comment=EntryRules.comment(data["comment"]),
+        )
+
+    @staticmethod
+    def _owned_id(pk, owned, name):
+        if int(pk) not in owned:
+            raise ValidationError(f"Unknown {name}: {pk!r}")
+        return int(pk)
+
+    def _save(self, models, accounts):
+        """Insert the entries and update the balances of their accounts, all at once."""
+        with session() as db_session:
+            for model in models:
+                db_session.add(model)
+            db_session.flush()
+            balances = {(model.acc_dr_id, model.currency_id) for model in models}
+            balances |= {(model.acc_cr_id, model.currency_id) for model in models}
+            for account_id, currency_id in sorted(balances):
+                update_balance(db_session, account_id, currency_id)
+            return [self._entity(model, accounts) for model in models]
+
+    @staticmethod
+    def _entity(model, accounts):
+        return Entry(
+            id=model.id,
+            date=model.date,
+            debit=accounts[model.acc_dr_id],
+            credit=accounts[model.acc_cr_id],
+            total=model.total,
+            comment=model.comment,
+        )

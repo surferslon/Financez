@@ -9,6 +9,7 @@ from domains.configs.services import selected_currency
 from domains.entries.entities import GroupTotal
 from domains.entries.periods import shift_month
 from domains.entries.services import EntryService
+from domains.entries.totals import EntryTotals
 from domains.users.services import find_user, list_users
 from infra.errors import ValidationError
 
@@ -51,7 +52,7 @@ def test_symbols_of_main_accounts():
     make_entry(user, date(2026, 3, 2), food, cash, 2)
 
     def march():
-        return EntryService(user, selected_currency(user)).list_group_totals_by_month(date(2026, 1, 1), date(2027, 1, 1))[date(2026, 3, 1)]
+        return EntryTotals(user, selected_currency(user)).list_group_totals_by_period(date(2026, 1, 1), date(2027, 1, 1))[date(2026, 3, 1)]
 
     assert march() == ([], [GroupTotal("food", "", Decimal(7))])
     set_account_symbol(user, food, "#")
@@ -75,11 +76,29 @@ def test_expenses_include_the_main_account():
     for day, account, total in ((1, power, 3), (2, rent, 10), (3, housing, 1)):
         make_entry(user, date(2026, 3, day), account, cash, total)
 
-    months = EntryService(user, selected_currency(user)).list_expenses_by_month(date(2026, 1, 1), date(2027, 1, 1))
+    months = EntryTotals(user, selected_currency(user)).list_expenses_by_period(date(2026, 1, 1), date(2027, 1, 1))
 
     (main,) = months[date(2026, 3, 1)]
     assert (main.account, main.total, [e.debit for e in main.entries]) == ("housing", 14, ["power", "rent", "housing"])
     assert [(child.account, child.total, len(child.entries)) for child in main.children] == [("rent", 10, 1), ("power", 3, 1)]
+
+
+def test_incomes_are_grouped_by_the_credited_accounts():
+    user = make_user("alice", "eur")
+    work = make_account(user, "work", Account.RESULT_INCOMES)
+    wage = make_account(user, "wage", Account.RESULT_INCOMES, parent=work)
+    cash = make_account(user, "cash")
+    food = make_account(user, "food", Account.RESULT_EXPENSES)
+    for day, account, total in ((1, wage, 10), (2, work, 1)):
+        make_entry(user, date(2026, 3, day), cash, account, total)
+    # an expense is no income, no matter which accounts it uses
+    make_entry(user, date(2026, 3, 3), food, cash, 7)
+
+    months = EntryTotals(user, selected_currency(user)).list_incomes_by_period(date(2026, 1, 1), date(2027, 1, 1))
+
+    (main,) = months[date(2026, 3, 1)]
+    assert (main.account, main.total, [e.credit for e in main.entries]) == ("work", 11, ["wage", "work"])
+    assert [(child.account, child.total) for child in main.children] == [("wage", 10)]
 
 
 def test_adding_an_entry():

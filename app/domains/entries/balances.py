@@ -21,7 +21,6 @@ def update_balance(db_session, account_id, currency_id):
 
 
 def save_entry(db_session, entry):
-    """Save a new entry and update the balances of both accounts. Entries must not be added in any other way."""
     db_session.add(entry)
     db_session.flush()
     update_balance(db_session, entry.acc_dr_id, entry.currency_id)

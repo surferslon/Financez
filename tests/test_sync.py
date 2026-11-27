@@ -7,7 +7,7 @@ import settings
 from domains.accounts.models import Account
 from domains.configs.services import selected_currency
 from domains.entries.services import EntryService
-from services.sync.client import ClientSyncService
+from services.sync.service import ClientSyncService
 
 from tests.factories import make_account, make_user
 

@@ -16,8 +16,9 @@ from domains.users.services import find_user, list_users, password_hash
 from infra.db import session
 from interface.tui.app import FinancezApp
 from interface.tui.panes import EntriesPane, ReportsPane, SettingsPane
-from interface.tui.widgets import BarChart, Menu, VimDataTable, VimTree, bar, scale_ticks
-from services.sync.client import SyncResult
+from interface.tui.widgets import BarChart, Menu, SideChooser, VimDataTable, VimTree, bar, scale_ticks
+from services.reports.yearly import YEARS
+from services.sync.service import SyncResult
 
 from tests.factories import make_account, make_entry, make_user
 
@@ -51,6 +52,10 @@ class TuiTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def _comments_of(self, pane):
+        table = pane.query_one("#entries", DataTable)
+        return [table.get_row_at(index)[4].plain for index in range(table.row_count)]
+
     def _comments(self, app):
         table = app.screen.query_one(EntriesPane).query_one(VimDataTable)
         return [table.get_row_at(index)[4].plain for index in range(table.row_count)]
@@ -59,12 +64,13 @@ class TuiTests(unittest.TestCase):
         async def scenario(app, pilot):
             await pilot.press("2")
             await settle(app, pilot)
-            self.assertEqual(self._comments(app), ["[now]", "second"])
+            # the newest entry is the first row
+            self.assertEqual(self._comments(app), ["second", "[now]"])
             table = app.focused
             for key, row in (("j", 1), ("k", 0), ("G", 1), ("g", 0)):
                 await pilot.press(key)
                 self.assertEqual(table.cursor_row, row, key)
-            for key, comments in (("h", ["before"]), ("l", ["[now]", "second"])):
+            for key, comments in (("h", ["before"]), ("l", ["second", "[now]"])):
                 await pilot.press(key)
                 await settle(app, pilot)
                 self.assertEqual(self._comments(app), comments)
@@ -128,7 +134,7 @@ class TuiTests(unittest.TestCase):
 
             self.assertTrue(selection_is_visible())
             today = date.today().replace(day=1)
-            self.assertEqual(shown(), (f"Expenses {today:%Y-%m}", [["food", "10.00"]]))
+            self.assertEqual(shown(), (f"{today:%Y-%m} Expenses", [["food", "10.00"]]))
             await pilot.press("g")
             await pilot.pause()
             self.assertEqual(chart.selected, 0)
@@ -139,7 +145,7 @@ class TuiTests(unittest.TestCase):
                 self.assertTrue(selection_is_visible(), key)
                 month = date(today.year, selected + 1, 1)
                 expected = {today: "10.00", shift_month(today, -1): "5.00"}.get(month)
-                title = f"Expenses {month:%Y-%m}" + ("" if expected else ": none")
+                title = f"{month:%Y-%m} Expenses" + ("" if expected else ": none")
                 self.assertEqual(shown(), (title, [["food", expected]] if expected else []), key)
 
         self.run_scenario(scenario, size=(100, 24))
@@ -166,8 +172,12 @@ class TuiTests(unittest.TestCase):
                 await pilot.pause()
 
             parent_table = pane.query_one("#parents", DataTable)
+            chooser = pane.query_one(SideChooser)
             self.assertFalse(entry_table.display)
-            # first the main accounts
+            # first the title, which chooses the side of the month
+            await press("enter")
+            self.assertIs(app.focused, chooser)
+            # then the main accounts
             await press("enter")
             self.assertIs(app.focused, parent_table)
             self.assertTrue(chart.parent.display)
@@ -215,6 +225,8 @@ class TuiTests(unittest.TestCase):
             self.assertEqual(comments(), ["[now]", "second", "chips"])
             self.assertEqual(account_names(), ["food", "drinks", "food / snack"])
             await press("escape")
+            self.assertIs(app.focused, chooser)
+            await press("escape")
             self.assertIs(app.focused, chart)
             self.assertEqual(account_names(highlighted_only=True), [])
             self.assertTrue(chart.parent.display)
@@ -227,6 +239,89 @@ class TuiTests(unittest.TestCase):
             await settle(app, pilot)
             self.assertIs(app.focused, chart)
             self.assertFalse(entry_table.display)
+
+        self.run_scenario(scenario)
+
+    def test_choosing_the_incomes_of_a_month(self):
+        cash = {a.name: a.id for group in list_account_groups(find_user("alice")) for a in group.accounts}["cash"]
+        salary = make_account(self.user, "salary", Account.RESULT_INCOMES)
+        make_entry(self.user, date.today().replace(day=1), cash, salary, 30, "wage")
+
+        async def scenario(app, pilot):
+            pane = app.screen.query_one(ReportsPane)
+            chooser = pane.query_one(SideChooser)
+            table = pane.query_one("#accounts", DataTable)
+            entry_table = pane.query_one("#entries", DataTable)
+
+            def shown():
+                rows = [[cell.plain for cell in table.get_row_at(index)] for index in range(table.row_count)]
+                return str(chooser.render()), table.ordered_columns[1].label.plain, rows
+
+            async def press(key):
+                await pilot.press(key)
+                await pilot.pause()
+
+            today = date.today().replace(day=1)
+            # the title of the chart leads to the expenses, as it does without the choice
+            await press("enter")
+            self.assertIs(app.focused, chooser)
+            self.assertEqual(shown(), (f"{today:%Y-%m} Expenses", "Expenses", [["food", "10.00"]]))
+            # the incomes are the line above in the chart, so k chooses them
+            await press("k")
+            self.assertEqual(shown(), (f"{today:%Y-%m} Incomes", "Incomes", [["salary", "30.00"]]))
+            await press("j")
+            self.assertEqual(shown(), (f"{today:%Y-%m} Expenses", "Expenses", [["food", "10.00"]]))
+            # the accounts of the chosen side are drilled down
+            await press("k")
+            await press("enter")
+            self.assertIs(app.focused, pane.query_one("#parents", DataTable))
+            self.assertEqual([entry_table.get_row_at(index)[4].plain for index in range(entry_table.row_count)], ["wage"])
+            # a month without incomes keeps the choice
+            await press("escape")
+            await press("escape")
+            await press("g")
+            await pilot.pause()
+            self.assertEqual(shown(), (f"{date(today.year, 1, 1):%Y-%m} Incomes: none", "Incomes", []))
+
+        self.run_scenario(scenario)
+
+    def test_switching_between_the_months_and_the_years(self):
+        accounts = {a.name: a.id for group in list_account_groups(find_user("alice")) for a in group.accounts}
+        make_entry(self.user, date(date.today().year - 1, 5, 2), accounts["food"], accounts["cash"], 7, "a year ago")
+
+        async def scenario(app, pilot):
+            pane = app.screen.query_one(ReportsPane)
+            chart = pane.query_one(BarChart)
+            chooser = pane.query_one(SideChooser)
+            table = pane.query_one("#accounts", DataTable)
+
+            def shown():
+                rows = [[cell.plain for cell in table.get_row_at(index)] for index in range(table.row_count)]
+                return str(pane.query_one(".status").render()), str(chooser.render()), rows
+
+            async def press(key):
+                await pilot.press(key)
+                await settle(app, pilot)
+
+            year = date.today().year
+            this_year = "15.00" if date.today().month > 1 else "10.00"
+            self.assertEqual(chart.selected, date.today().month - 1)
+            await press("v")
+            first = year - YEARS + 1
+            self.assertEqual([period.period for period in chart.periods], [date(y, 1, 1) for y in range(first, year + 1)])
+            self.assertEqual(chart.selected, YEARS - 1)
+            self.assertEqual(shown(), (f"{first}-{year} | eur", f"{year} Expenses", [["food", this_year]]))
+            await press("k")
+            self.assertEqual(shown(), (f"{first}-{year} | eur", f"{year - 1} Expenses", [["food", "7.00"]]))
+            await press("enter")
+            await press("enter")
+            self.assertEqual(self._comments_of(pane), ["a year ago"])
+            await press("escape")
+            await press("escape")
+            await press("v")
+            self.assertEqual(chart.selected, date.today().month - 1)
+            today = date.today().replace(day=1)
+            self.assertEqual(shown(), (f"{year} | eur", f"{today:%Y-%m} Expenses", [["food", "10.00"]]))
 
         self.run_scenario(scenario)
 
@@ -265,19 +360,16 @@ class TuiTests(unittest.TestCase):
         async def scenario(app, pilot):
             await pilot.press("3")
             await settle(app, pilot)
-            tree = app.screen.query_one(SettingsPane).query_one(VimTree)
-            _, accounts = tree.root.children
-            node = next(n for group in accounts.children for n in group.children if str(n.label) == "food")
-            tree.move_cursor(node)
+            tree = app.screen.query_one(SettingsPane).query_one("#accounts-expenses", VimTree)
+            tree.focus()
+            tree.move_cursor(next(node for node in tree.root.children if str(node.label) == "food"))
             await pilot.press("enter", "@", "enter")
             await settle(app, pilot)
-            _, accounts = tree.root.children
-            self.assertIn("food [@]", [str(n.label) for group in accounts.children for n in group.children])
+            self.assertIn("food [@]", [str(node.label) for node in tree.root.children])
 
             await pilot.press("1")
             await settle(app, pilot)
             pane = app.screen.query_one(ReportsPane)
-            self.assertEqual(str(pane.query_one(".legend").render()), "@ food")
             expenses = pane.query_one(BarChart).render().plain.split("\n")[2 + 2 * date.today().month - 1]
             self.assertIn("@@@@", expenses)
             self.assertNotIn("#", expenses)
@@ -291,13 +383,13 @@ class TuiTests(unittest.TestCase):
         async def scenario(app, pilot):
             await pilot.press("3")
             await settle(app, pilot)
-            tree = app.screen.query_one(SettingsPane).query_one(VimTree)
-            labels = lambda: [str(node.label) for node in tree.root.children[0].children]
-            self.assertEqual(labels(), ["eur (selected)", "usd"])
-            tree.move_cursor(tree.root.children[0].children[1])
+            table = app.screen.query_one(SettingsPane).query_one("#currencies", DataTable)
+            labels = lambda: [table.get_row_at(index)[0].plain for index in range(table.row_count)]
+            self.assertEqual(labels(), ["> eur", "  usd"])
+            table.move_cursor(row=1)
             await pilot.press("enter")
             await settle(app, pilot)
-            self.assertEqual(labels(), ["eur", "usd (selected)"])
+            self.assertEqual(labels(), ["  eur", "> usd"])
             self.assertEqual(selected_currency(self.user).name, "usd")
             # choosing the selected currency again keeps it selected
             await pilot.press("enter")
@@ -360,11 +452,15 @@ class TuiTests(unittest.TestCase):
                 await pilot.press(key)
                 await settle(app, pilot)
                 self.assertEqual(tabs.active, tab_id)
-            tree = app.screen.query_one(SettingsPane).query_one(VimTree)
+            pane = app.screen.query_one(SettingsPane)
+            # the currencies first, every group of accounts is one more step to the right
+            self.assertIs(app.focused, pane.query_one("#currencies", DataTable))
+            await pilot.press("l")
+            tree = pane.query_one("#accounts-assets", VimTree)
             self.assertIs(app.focused, tree)
-            _, accounts = tree.root.children
-            labels = [str(account.label) for group in accounts.children for account in group.children]
-            self.assertEqual(labels, ["cash", "food"])
+            self.assertEqual([str(node.label) for node in tree.root.children], ["cash"])
+            expenses = pane.query_one("#accounts-expenses", VimTree)
+            self.assertEqual([str(node.label) for node in expenses.root.children], ["food"])
             await pilot.press("G")
             self.assertEqual(tree.cursor_line, tree.last_line)
             # the whole line is highlighted, not only the name

@@ -1,5 +1,5 @@
 from domains.users.services import find_user
-from services.sync.client import ClientSyncService
+from services.sync.service import ClientSyncService
 
 
 def add_arguments(parser):

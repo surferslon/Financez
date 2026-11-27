@@ -2,7 +2,7 @@ from datetime import datetime
 
 from domains.accounts.services import list_account_groups
 from domains.configs.services import selected_currency
-from services.sync.client import ClientSyncService
+from services.sync.service import ClientSyncService
 from textual import work
 from textual.app import App, ComposeResult
 from textual.screen import Screen
@@ -122,7 +122,7 @@ class MainScreen(Screen):
             self.notify(f"{len(result.failed)} entries could not be imported (still on the client)", severity="error", timeout=15)
         if result.error:
             self.notify(result.error, title="Sync failed", severity="error", markup=False, timeout=15)
-        if requested and not (lines or result.failed or result.error):
+        if requested and not lines and not result.failed and not result.error:
             self.notify("Nothing new on the client")
 
     @staticmethod
@@ -154,6 +154,8 @@ class FinancezApp(App):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [("q", "quit", "Quit")]
     CSS = """
+    /* the entries and the new entry screen are as wide as this */
+    $page: 70%;
     HeaderIcon { display: none; }
     UserScreen { align: center middle; }
     UserScreen OptionList { width: 40; height: auto; max-height: 80%; border: none; background: transparent; }
@@ -172,12 +174,16 @@ class FinancezApp(App):
         width: 40; height: 1; margin-bottom: 1; padding: 0; border: none; background: transparent; background-tint: transparent;
     }
     NewUserScreen #error { width: 40; }
+    /* one centered column, as wide as the two lists of accounts together */
+    NewEntryScreen #form { height: 1fr; align-horizontal: center; }
+    NewEntryScreen #form > * { width: 1fr; max-width: $page; }
     NewEntryScreen .title { padding: 0 1; text-style: bold; }
     NewEntryScreen Input, NewEntryScreen Input:focus {
-        height: 1; margin: 1 1 0 1; padding: 0; border: none; background: transparent; background-tint: transparent;
+        height: 1; margin-top: 1; padding: 0 1; border: none; background: transparent; background-tint: transparent;
     }
     NewEntryScreen Horizontal { height: 1fr; margin-top: 1; }
-    NewEntryScreen Vertical { width: 36; }
+    /* the two lists share the width of the page */
+    NewEntryScreen Horizontal > Vertical { width: 1fr; }
     NewEntryScreen OptionList, NewEntryScreen OptionList:focus {
         height: 1fr; border: none; background: transparent; background-tint: transparent;
     }
@@ -194,6 +200,12 @@ class FinancezApp(App):
     MainScreen TabbedContent { height: 1fr; }
     #log { height: 1; padding: 0 1; color: $text-muted; }
     .status { padding: 0 1; }
+    /* the content is as wide as it needs to be, in the middle of the page */
+    EntriesPane, SettingsPane { align-horizontal: center; }
+    EntriesPane .status, EntriesPane VimDataTable, SettingsPane HorizontalScroll { width: auto; max-width: 100%; }
+    EntriesPane VimDataTable { min-width: $page; }
+    /* the tables scroll sideways if they do not all fit */
+    SettingsPane VimDataTable, SettingsPane VimTree { width: auto; min-width: 14; margin-right: 3; }
     DataTable > .datatable--header, DataTable:ansi > .datatable--header { background: ansi_default; color: ansi_default; text-style: bold; }
     /* selected rows are gray, which is less intrusive than the default */
     DataTable > .datatable--cursor, DataTable:focus > .datatable--cursor,
@@ -201,11 +213,14 @@ class FinancezApp(App):
         background: #3a3a3a; color: ansi_default; text-style: none;
     }
     /* as high as the chart at most (2 lines of scale, 12 months), so that the details follow it directly */
-    ReportsPane VerticalScroll { padding: 0 1; max-height: 26; }
+    ReportsPane VerticalScroll { padding: 0 1; height: auto; max-height: 26; }
     /* an empty line between the results, the chart and the accounts */
     ReportsPane .summary { margin-bottom: 1; }
     ReportsPane .details { margin-top: 1; }
-    ReportsPane #details { height: 35%; margin: 0 1; }
+    /* the title of the details is a cursor of its own while it chooses the side */
+    ReportsPane .details:focus { background: #3a3a3a; }
+    /* the rest of the page, down to the log line */
+    ReportsPane #details { height: 1fr; margin: 0 1; }
     ReportsPane #parents { width: auto; height: 1fr; margin-right: 2; }
     ReportsPane #accounts { width: auto; height: 1fr; margin-right: 2; }
     ReportsPane #entries { display: none; width: 1fr; height: 1fr; }

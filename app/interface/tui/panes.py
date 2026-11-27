@@ -1,7 +1,6 @@
 from datetime import date
 
 from domains.accounts.services import list_account_groups, list_balance_groups, set_account_symbol
-from domains.configs.entities import Currency
 from domains.configs.services import CurrencyService, list_currencies, selected_currency
 from domains.entries.periods import shift_month
 from domains.entries.services import EntryService
@@ -10,17 +9,17 @@ from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.widgets import DataTable, Static
 from textual.worker import get_current_worker
 from infra.errors import ValidationError
 from interface.tui.screens import SymbolScreen
-from services.reports.yearly import list_year_expenses, list_year_group_totals, list_year_results
-from interface.tui.widgets import BarChart, VimDataTable, VimTree
+from services.reports.yearly import YEARS, month_report, year_report
+from interface.tui.constants import BY_MONTH, BY_YEAR, ENTRY_COLUMNS, SIDES, SUMS
+from interface.tui.widgets import BarChart, SideChooser, VimDataTable, VimTree
 
 
-# sums of the year, in the order in which they are shown
-SUMS = (("Result", "result"), ("Incomes", "incomes"), ("Expenses", "expenses"))
+GROUPINGS = ((month_report, "%m", "%Y-%m"), (year_report, "%Y", "%Y"))
 
 def amount(value):
     return Text(f"{value:.2f}", justify="right")
@@ -31,19 +30,21 @@ def entry_row(entry):
     return str(entry.date), Text(entry.debit), Text(entry.credit), amount(entry.total), Text(entry.comment)
 
 
-ENTRY_COLUMNS = ("Date", "Debit", "Credit", "Total", "Comment")
-
-
-def summary_line(months, balance_groups):
-    """The sums of the year, followed by the current balances, each group separated by "||"."""
-    if not months:
+def summary_line(periods, balance_groups):
+    """The sums of the periods, followed by the current balances, each group separated by "||"."""
+    if not periods:
         return ""
-    sections = [" | ".join(f"{label} {sum(getattr(month, name) for month in months):.2f}" for label, name in SUMS)]
+    sections = [" | ".join(f"{label} {sum(getattr(period, name) for period in periods):.2f}" for label, name in SUMS)]
     sections += [
         f"{group.label} {group.total:.2f}: " + ", ".join(f"{balance.account} {balance.total:.2f}" for balance in group.balances)
         for group in balance_groups
     ]
     return " || ".join(sections)
+
+
+def group_id(label):
+    """The id of the table of a group of accounts."""
+    return f"accounts-{label.lower()}"
 
 
 def period_bindings(unit):
@@ -81,12 +82,7 @@ class Pane(Vertical):
 
 
 class ReportsPane(Pane):
-    """The chart of a year.
-
-    Enter leads from the selected month to its main accounts, then to the accounts of one of them and to
-    their entries.
-    Escape goes one step back.
-    """
+    """The chart of a year."""
 
     BINDINGS = [*period_bindings("year"), Binding("escape", "back", "Back", show=False)]
     CONTENT = BarChart
@@ -94,21 +90,21 @@ class ReportsPane(Pane):
     def __init__(self, user):
         super().__init__(user)
         self.year = date.today().year
-        self.expenses = {}
-        # (index of the main account, label, `AccountExpense`) of all accounts of the selected month
+        self.grouping = BY_MONTH
+        self.period = date.today().replace(day=1)
+        # the row at the cursor of the chart, one per grouping
+        self.selected = [date.today().month - 1, YEARS - 1]
+        self.totals = ({}, {})
         self.account_rows = []
-        # the `AccountExpense` entities which the table of the accounts shows, one per row
-        self.shown_expenses = []
-        # the same for the table of the main accounts
-        self.main_expenses = []
+        self.shown_totals = []
+        self.main_totals = []
 
     def compose(self) -> ComposeResult:
         yield Static(classes="status", markup=False)
         yield Static(classes="status summary", markup=False)
-        yield Static(classes="status legend", markup=False)
         with VerticalScroll(can_focus=False):
-            yield BarChart(selected=date.today().month - 1)
-        yield Static(classes="status details", markup=False)
+            yield BarChart()
+        yield SideChooser(classes="status details", markup=False)
         with Horizontal(id="details"):
             yield VimDataTable(id="parents", cursor_type="row", show_cursor=False)
             yield VimDataTable(id="accounts", cursor_type="row", show_cursor=False)
@@ -117,7 +113,7 @@ class ReportsPane(Pane):
     def on_mount(self):
         accounts = self.query_one("#accounts", VimDataTable)
         accounts.can_focus = False
-        accounts.add_columns("Account", "Expenses")
+        accounts.add_columns("Account", ("Expenses", "total"))
         parents = self.query_one("#parents", DataTable)
         parents.can_focus = False
         parents.add_columns("Main account", "Sum")
@@ -127,34 +123,55 @@ class ReportsPane(Pane):
         super().focus_content()
 
     def on_bar_chart_selected(self, event: BarChart.Selected):
-        # another month, for example chosen after a click on the chart
+        # another period, for example chosen after a click on the chart
         self._close_details()
-        expenses = self.expenses.get(event.month, [])
+        self.period = event.period
+        self.selected[self.grouping] = self.query_one(BarChart).selected
+        self._show_period()
+
+    def on_bar_chart_grouped(self):
+        self.grouping = BY_YEAR if self.grouping == BY_MONTH else BY_MONTH
+        self.action_reload()
+
+    def on_side_chooser_chosen(self, event: SideChooser.Chosen):
+        # the incomes or the expenses of the same period
+        self._show_period()
+
+    def _show_period(self):
+        """Fill the title and the tables with the chosen side of the selected period."""
+        chooser = self.query_one(".details", SideChooser)
+        totals = self.totals[chooser.side].get(self.period, [])
         # all accounts with bookings in one list, the sums of the main accounts are in their own table
-        rows = [(number, f"{main.account} / {child.account}", child) for number, main in enumerate(expenses) for child in main.children]
-        rows += [(number, own.account, own) for number, main in enumerate(expenses) if (own := main.own)]
+        rows = [(number, f"{main.account} / {child.account}", child) for number, main in enumerate(totals) for child in main.children]
+        rows += [(number, own.account, own) for number, main in enumerate(totals) if (own := main.own)]
         self.account_rows = sorted(rows, key=lambda row: (-row[2].total, row[1]))
         parents = self.query_one("#parents", DataTable)
         parents.clear()
-        self.main_expenses = expenses
-        for main in expenses:
+        self.main_totals = totals
+        for main in totals:
             parents.add_row(Text(main.account), amount(main.total))
         parents.display = bool(parents.row_count)
-        title = f"Expenses {event.month:%Y-%m}" + ("" if expenses else ": none")
-        self.query_one(".details", Static).update(title)
+        side = SIDES[chooser.side]
+        chooser.update(f"{self.period:{GROUPINGS[self.grouping][2]}} {side}" + ("" if totals else ": none"))
         self._show_accounts()
 
     def _show_accounts(self, only=None, highlight=None):
         """List the accounts, either all or those of one main account. Those of `highlight` stand out."""
         table = self.query_one("#accounts", VimDataTable)
         table.clear()
+        table.columns["total"].label = Text(SIDES[self.query_one(".details", SideChooser).side])
         rows = [row for row in self.account_rows if only is None or row[0] == only]
         table.highlighted_rows = frozenset(index for index, (main, _, _) in enumerate(rows) if main == highlight)
-        self.shown_expenses = [expense for _, _, expense in rows]
-        for _, label, expense in rows:
-            table.add_row(Text(label), amount(expense.total))
+        self.shown_totals = [total for _, _, total in rows]
+        for _, label, total in rows:
+            table.add_row(Text(label), amount(total.total))
 
     def on_bar_chart_opened(self):
+        # the title first, the period may have incomes but no expenses or the other way round
+        if any(self.totals[side].get(self.period) for side in range(len(SIDES))):
+            self.query_one(".details", SideChooser).focus()
+
+    def on_side_chooser_opened(self):
         if not self.account_rows:
             return
         self.add_class("drill")
@@ -173,13 +190,13 @@ class ReportsPane(Pane):
 
     def _show_entries(self, source):
         """Show the entries of the account at the cursor of the `source` table."""
-        expenses = self.main_expenses if source.id == "parents" else self.shown_expenses
-        if source.cursor_row >= len(expenses):
+        totals = self.main_totals if source.id == "parents" else self.shown_totals
+        if source.cursor_row >= len(totals):
             return
         table = self.query_one("#entries", VimDataTable)
         # new columns, so that their widths fit the entries of this account
         table.clear(columns=True)
-        rows = [entry_row(entry) for entry in expenses[source.cursor_row].entries]
+        rows = [entry_row(entry) for entry in totals[source.cursor_row].entries]
         # explicit widths: the automatic ones are not drawn for a table which has just become visible
         for index, label in enumerate(ENTRY_COLUMNS):
             table.add_column(label, width=max([cell_len(label), *(cell_len(str(values[index])) for values in rows)]))
@@ -203,6 +220,10 @@ class ReportsPane(Pane):
             self.query_one("#entries", VimDataTable).focus()
 
     def action_back(self):
+        chooser = self.query_one(".details", SideChooser)
+        if chooser.has_focus:
+            self.query_one(BarChart).focus()
+            return
         if not self.has_class("drill"):
             return
         accounts = self.query_one("#accounts", VimDataTable)
@@ -217,7 +238,7 @@ class ReportsPane(Pane):
         else:
             self._close_details()
             self._show_accounts()
-            self.query_one(BarChart).focus()
+            chooser.focus()
 
     def _close_details(self):
         self.remove_class("drill")
@@ -226,38 +247,31 @@ class ReportsPane(Pane):
             table.can_focus = table.show_cursor = False
 
     @staticmethod
-    def load(user, year):
+    def load(user, year, grouping):
         currency = selected_currency(user)
         if currency is None:
-            return None, [], [], {}, {}
-        return (
-            currency,
-            list_year_results(user, currency, year),
-            list_balance_groups(user, currency),
-            list_year_expenses(user, currency, year),
-            list_year_group_totals(user, currency, year),
-        )
+            return None, None, []
+        return currency, GROUPINGS[grouping][0](user, currency, year), list_balance_groups(user, currency)
 
     def request(self):
-        return (self.year,)
+        return (self.year, self.grouping)
 
     def action_shift(self, step):
         self.year += step
         self.action_reload()
 
-    def show(self, year, currency, months, balance_groups, expenses, group_totals):
-        self.expenses = expenses
-        if self.has_class("drill"):
+    def show(self, year, grouping, currency, report, balance_groups):
+        periods = report.periods if report else []
+        groups = report.groups if report else {}
+        self.totals = report.totals if report else ({}, {})
+        if self.has_class("drill") or self.query_one(".details", SideChooser).has_focus:
             # the data is new, so the user starts at the chart again
             self._close_details()
             self.query_one(BarChart).focus()
-        self.query_one(".status", Static).update(f"{year} | {currency.name if currency else 'no currency selected'}")
-        self.query_one(".summary", Static).update(summary_line(months, balance_groups))
-        symbols = {g.name: g.symbol for sides in group_totals.values() for side in sides for g in side if g.symbol}
-        legend = self.query_one(".legend", Static)
-        legend.update("   ".join(f"{symbol} {name}" for name, symbol in symbols.items()))
-        legend.display = bool(symbols)
-        self.query_one(BarChart).show_months(months, group_totals)
+        shown = f"{periods[0].period:%Y}-{year}" if grouping == BY_YEAR and periods else str(year)
+        self.query_one(".status", Static).update(f"{shown} | {currency.name if currency else 'no currency selected'}")
+        self.query_one(".summary", Static).update(summary_line(periods, balance_groups))
+        self.query_one(BarChart).show_periods(periods, groups, GROUPINGS[grouping][1], self.selected[grouping])
 
 
 class EntriesPane(Pane):
@@ -297,25 +311,50 @@ class EntriesPane(Pane):
 
 
 class SettingsPane(Pane):
-    CONTENT = VimTree
-    @staticmethod
-    def load(user):
-        return list_currencies(user), list_account_groups(user)
+    """The currencies and every group of accounts in their own table, h and l move between them."""
+
+    CONTENT = VimDataTable
+    BINDINGS = [
+        Binding("h,left", "move(-1)", "Left", key_display="h/←"),
+        Binding("l,right", "move(1)", "Right", key_display="l/→"),
+    ]
+
+    # the groups of accounts, in the order of their tables
+    GROUPS = ("Assets", "Incomes", "Planning", "Debts", "Expenses")
 
     # the symbol is shown in the charts, so only accounts of these groups need one
     CHART_GROUPS = ("Incomes", "Expenses")
 
+    @staticmethod
+    def load(user):
+        return list_currencies(user), list_account_groups(user)
+
+    def __init__(self, user):
+        super().__init__(user)
+        self.currencies = []
+
     def compose(self) -> ComposeResult:
-        tree = VimTree("Settings")
-        tree.show_root = False
-        # enter chooses a currency or a symbol instead of folding the node
-        tree.auto_expand = False
-        yield tree
+        with HorizontalScroll(can_focus=False):
+            yield VimDataTable(id="currencies", cursor_type="row")
+            for label in self.GROUPS:
+                tree = VimTree(label, id=group_id(label))
+                # enter chooses a symbol instead of folding the node
+                tree.auto_expand = False
+                yield tree
+
+    def on_mount(self):
+        self.query_one("#currencies", VimDataTable).add_columns("Currency")
+
+    def action_move(self, step):
+        tables = [self.query_one("#currencies", VimDataTable), *self.query(VimTree)]
+        focused = next((index for index, table in enumerate(tables) if table.has_focus), 0)
+        tables[min(max(focused + step, 0), len(tables) - 1)].focus()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        self._select_currency(self.currencies[event.cursor_row].id)
 
     def on_tree_node_selected(self, event: VimTree.NodeSelected):
-        if isinstance(event.node.data, Currency):
-            self._select_currency(event.node.data.id)
-        elif account := event.node.data:
+        if account := event.node.data:
 
             def save(symbol):
                 if symbol is not None:
@@ -342,19 +381,22 @@ class SettingsPane(Pane):
             self.app.call_from_thread(self.action_reload)
 
     def show(self, currencies, groups):
-        tree = self.query_one(VimTree)
-        # the cursor stays where it was, for example after choosing a symbol
-        line = tree.cursor_line
-        tree.clear()
-        tree.root.expand()
-        node = tree.root.add("Currencies", expand=True)
+        self.currencies = currencies
+        table = self.query_one("#currencies", VimDataTable)
+        # the cursors stay where they were, for example after choosing a currency or a symbol
+        row = table.cursor_row
+        table.clear()
         for currency in currencies:
-            node.add_leaf(Text(f"{currency.name} (selected)" if currency.selected else currency.name), data=currency)
-        accounts = tree.root.add("Accounts", expand=True)
-        for group in groups:
-            node = accounts.add(group.label, expand=True)
-            self._add_accounts(node, group.accounts, main=group.label in self.CHART_GROUPS)
-        self.call_after_refresh(setattr, tree, "cursor_line", max(line, 0))
+            table.add_row(Text(f"{'>' if currency.selected else ' '} {currency.name}"))
+        table.move_cursor(row=min(max(row, 0), len(currencies) - 1))
+        accounts = {group.label: group.accounts for group in groups}
+        for label in self.GROUPS:
+            tree = self.query_one(f"#{group_id(label)}", VimTree)
+            line = tree.cursor_line
+            tree.clear()
+            tree.root.expand()
+            self._add_accounts(tree.root, accounts.get(label, ()), main=label in self.CHART_GROUPS)
+            self.call_after_refresh(setattr, tree, "cursor_line", max(line, 0))
 
     def _add_accounts(self, parent, accounts, main=False):
         """`main` accounts can get a symbol, they carry their entity as data of the node."""
