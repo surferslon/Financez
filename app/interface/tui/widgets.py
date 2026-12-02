@@ -14,6 +14,15 @@ from textual.widgets.option_list import Option
 from interface.tui.constants import CHART_COLORS, DEFAULT_SYMBOL, SELECTION, SIDES
 
 
+def amount(value):
+    return Text(f"{value:.2f}", justify="right")
+
+
+def entry_row(entry):
+    # Text() keeps user input from being interpreted as markup
+    return str(entry.date), Text(entry.debit), Text(entry.credit), amount(entry.total), Text(entry.comment)
+
+
 def vim_bindings(first, last, up="cursor_up", down="cursor_down"):
     return [
         Binding("j", down, "Down", show=False),

@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SyncResult:
+    # the entries of the client to be confirmed, with their client ids
+    pending: list = field(default_factory=list)
     imported: list = field(default_factory=list)
     failed: list = field(default_factory=list)
     # why the exchange was aborted
@@ -62,6 +64,26 @@ class ClientSyncService:
         return True
 
     def sync(self):
+        """Fetch the entries of the client and import all of them."""
+        result = self.fetch()
+        if result.pending and not result.error:
+            imported = self.import_entries([entry.id for entry in result.pending])
+            result.imported, result.failed, result.error = imported.imported, imported.failed, imported.error
+        return result
+
+    def fetch(self):
+        """Send the accounts to the client and return its entries in `pending`, with the client ids as ids."""
+        return self._locked("fetch", self._fetch)
+
+    def import_entries(self, ids):
+        """Import the entries of the client with these ids, and remove them from the client."""
+        return self._locked("import", lambda username, result: self._import(username, result, set(ids)))
+
+    def discard(self, ids):
+        """Remove the entries of the client with these ids without importing them."""
+        return self._locked("discard", lambda username, result: self._discard(username, list(ids)))
+
+    def _locked(self, name, action):
         result = SyncResult()
         if not self.is_enabled():
             return result
@@ -70,14 +92,14 @@ class ClientSyncService:
         with _exclusive_lock() as locked:
             if not locked:
                 result.busy = True
-                logger.info("Sync of %r skipped, another sync is running", username)
+                logger.info("Sync %s of %r skipped, another sync is running", name, username)
                 return result
-            logger.info("Sync of %r with %s started", username, self.api.url)
+            logger.info("Sync %s of %r with %s started", name, username, self.api.url)
             try:
-                self._exchange_with_client(username, result)
+                action(username, result)
             except Exception as error:
                 result.error = str(error) or type(error).__name__
-                logger.exception("Sync of %r failed, %d entries were imported before the error", username, len(result.imported))
+                logger.exception("Sync %s of %r failed, %d entries were imported before the error", name, username, len(result.imported))
         return result
 
     def _progress(self, message):
@@ -88,33 +110,50 @@ class ClientSyncService:
         except Exception:
             logger.exception("Could not report the progress of the sync")
 
-    def _exchange_with_client(self, username, result):
+    def _fetch(self, username, result):
         self._progress("sending accounts and currencies")
         data = self._user_data()
         self.api.put_user(username, data)
         logger.info("Sent user %r with %d accounts, %d currencies", username, len(data["accounts"]), len(data["currencies"]))
+        accounts, models = self._receive(username, result)
+        result.pending = [self._entity(model, accounts, client_id) for client_id, model in models]
+        logger.info("Sync fetch of %r finished: %d pending, %d failed", username, len(result.pending), len(result.failed))
+
+    def _receive(self, username, result):
+        """The names of the accounts, and the valid entries of the client as pairs of the client id and the model."""
         self._progress("receiving entries")
         entries = self.api.get_entries(username)
         logger.info("Received %d entries", len(entries))
         accounts, currencies = self._owned_ids()
         models = []
         for number, data in enumerate(entries, 1):
-            self._progress(f"importing entry {number} of {len(entries)}")
+            self._progress(f"checking entry {number} of {len(entries)}")
             try:
                 models.append((data["id"], self._entry_model(data, accounts, currencies)))
             except Exception:
                 result.failed.append(data)
                 logger.exception("Could not import client entry %s", data.get("id"))
+        return accounts, models
+
+    def _import(self, username, result, ids):
+        # received again, the client may have changed since the fetch
+        accounts, models = self._receive(username, result)
+        models = [(client_id, model) for client_id, model in models if client_id in ids]
         if models:
+            self._progress(f"importing {len(models)} entries")
             result.imported = self._save([model for _, model in models], accounts)
             for (client_id, _), entry in zip(models, result.imported):
                 logger.info("Imported client entry %s as entry %s", client_id, entry.id)
             # Only delete after the entries are committed here
-            imported_ids = [client_id for client_id, _ in models]
-            self._progress("removing the imported entries from the client")
-            self.api.delete_entries(username, imported_ids)
-            logger.info("Removed %d imported entries from the client", len(imported_ids))
-        logger.info("Sync of %r finished: %d imported, %d failed", username, len(result.imported), len(result.failed))
+            self._discard(username, [client_id for client_id, _ in models])
+        logger.info("Sync import of %r finished: %d imported, %d failed", username, len(result.imported), len(result.failed))
+
+    def _discard(self, username, ids):
+        if not ids:
+            return
+        self._progress("removing the entries from the client")
+        self.api.delete_entries(username, ids)
+        logger.info("Removed %d entries from the client", len(ids))
 
     def _user_data(self):
         accounts = []
@@ -161,12 +200,12 @@ class ClientSyncService:
             balances |= {(model.acc_cr_id, model.currency_id) for model in models}
             for account_id, currency_id in sorted(balances):
                 update_balance(db_session, account_id, currency_id)
-            return [self._entity(model, accounts) for model in models]
+            return [self._entity(model, accounts, model.id) for model in models]
 
     @staticmethod
-    def _entity(model, accounts):
+    def _entity(model, accounts, id):
         return Entry(
-            id=model.id,
+            id=id,
             date=model.date,
             debit=accounts[model.acc_dr_id],
             credit=accounts[model.acc_cr_id],

@@ -16,6 +16,7 @@ from domains.users.services import find_user, list_users, password_hash
 from infra.db import session
 from interface.tui.app import FinancezApp
 from interface.tui.panes import EntriesPane, ReportsPane, SettingsPane
+from interface.tui.screens import SyncImportScreen
 from interface.tui.widgets import BarChart, Menu, SideChooser, VimDataTable, VimTree, bar, scale_ticks
 from services.reports.yearly import YEARS
 from services.sync.service import SyncResult
@@ -434,6 +435,57 @@ class TuiTests(unittest.TestCase):
 
         self.run_scenario(scenario)
 
+    def test_editing_an_entry(self):
+        async def scenario(app, pilot):
+            await pilot.press("2")
+            await settle(app, pilot)
+            await pilot.press("j", "enter")
+            await settle(app, pilot)
+            form = app.screen
+            values = [form.query_one(f"#{name}").value for name in ("date", "total", "comment")]
+            self.assertEqual(values, [date.today().replace(day=1).isoformat(), "5.00", "[now]"])
+            self.assertEqual([form.query_one(f"#{name}").highlighted for name in ("debit", "credit")], [1, 0])
+
+            form.query_one("#total").value = "7.125"
+            form.query_one("#comment").value = "changed"
+            form.query_one("#comment").focus()
+            await pilot.press("enter")
+            await settle(app, pilot)
+            self.assertEqual(self._comments(app), ["second", "changed"])
+            self.assertEqual(app.focused.cursor_row, 1)
+            self.assertEqual([e.total for e in self._entries()], [Decimal(5), Decimal("7.125")])
+
+            await pilot.press("enter")
+            await settle(app, pilot)
+            self.assertEqual(app.screen.query_one("#total").value, "7.125")
+            await pilot.press("escape")
+            await settle(app, pilot)
+            self.assertEqual(self._comments(app), ["second", "changed"])
+
+        self.run_scenario(scenario)
+
+    def test_searching_an_account(self):
+        async def scenario(app, pilot):
+            await pilot.press("i")
+            await settle(app, pilot)
+            form = app.screen
+            debit, credit, search = (form.query_one(f"#{name}") for name in ("debit", "credit", "search"))
+            self.assertFalse(search.display)
+            # / is part of the date, not a search
+            await pilot.press("slash")
+            self.assertTrue(form.query_one("#date").value.endswith("/"))
+            await pilot.press("backspace", "enter", "slash", *"FO", "enter")
+            await pilot.pause()
+            self.assertEqual((debit.highlighted, app.focused), (1, credit))
+            self.assertFalse(search.display)
+            await pilot.press("slash", *"oo", "escape")
+            await pilot.pause()
+            # escape ends the search, not the form
+            self.assertIs(app.screen, form)
+            self.assertEqual((credit.highlighted, app.focused), (1, credit))
+
+        self.run_scenario(scenario)
+
     def _entries(self):
         month = date.today().replace(day=1)
         return EntryService(self.user, selected_currency(self.user)).list_month_entries(month)
@@ -475,6 +527,7 @@ class TuiTests(unittest.TestCase):
         make_user("bob")
 
         async def scenario(app, pilot):
+            self.assertEqual(str(app.screen.query_one("#headline").render()), "FINANCEZ")
             menu = app.screen.query_one(Menu)
             prompts = lambda: [menu.get_option_at_index(index).prompt.plain for index in range(menu.option_count)]
             self.assertEqual(prompts(), ["> alice", "  bob", "", "  new"])
@@ -518,19 +571,47 @@ class TuiTests(unittest.TestCase):
         entry = Entry(id=1, date=date.today(), debit="food", credit="cash", total=5, comment="[client]")
         with patch("interface.tui.app.ClientSyncService") as service:
             service.return_value.is_enabled.return_value = True
-            service.return_value.sync.return_value = SyncResult(imported=[entry])
+            service.return_value.fetch.return_value = SyncResult()
 
             async def scenario(app, pilot):
-                self.assertEqual(service.return_value.sync.call_count, 1)
+                self.assertEqual(service.return_value.fetch.call_count, 1)
+                service.return_value.fetch.return_value = SyncResult(pending=[entry])
+                service.return_value.import_entries.return_value = SyncResult(imported=[entry])
                 await pilot.press("s")
                 await settle(app, pilot)
-                self.assertEqual(service.return_value.sync.call_count, 2)
-                self.assertTrue(any("[client]" in notification.message for notification in app._notifications))
+                self.assertEqual(service.return_value.fetch.call_count, 2)
+                self.assertIsInstance(app.screen, SyncImportScreen)
+                self.assertEqual(app.screen.query_one(VimDataTable).get_row_at(0)[4].plain, "[client]")
+                self.assertFalse(app._notifications)
+                await pilot.press("enter")
+                await settle(app, pilot)
+                service.return_value.import_entries.assert_called_once_with([1])
                 log = str(app.screen.query_one("#log").render())
                 self.assertTrue(log.endswith("Sync finished: 1 entries imported, 0 failed"), log)
                 # visible, not covered by the footer
                 line = app.screen.query_one("#log").region
                 self.assertEqual(line.bottom, app.screen.query_one(Footer).region.y)
+
+            self.run_scenario(scenario)
+
+    def test_decline_or_postpone_a_sync(self):
+        entry = Entry(id=1, date=date.today(), debit="food", credit="cash", total=5, comment="[client]")
+        with patch("interface.tui.app.ClientSyncService") as service:
+            service.return_value.is_enabled.return_value = True
+            service.return_value.fetch.return_value = SyncResult(pending=[entry])
+            service.return_value.discard.return_value = SyncResult()
+
+            async def scenario(app, pilot):
+                await pilot.press("escape")
+                await settle(app, pilot)
+                self.assertNotIsInstance(app.screen, SyncImportScreen)
+                self.assertTrue(str(app.screen.query_one("#log").render()).endswith("1 entries stay on the client"))
+                await pilot.press("s")
+                await settle(app, pilot)
+                await pilot.press("d")
+                await settle(app, pilot)
+                service.return_value.discard.assert_called_once_with([1])
+                service.return_value.import_entries.assert_not_called()
 
             self.run_scenario(scenario)
 

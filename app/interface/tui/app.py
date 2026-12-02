@@ -9,7 +9,7 @@ from textual.screen import Screen
 from textual.worker import get_current_worker
 from textual.widgets import Footer, Header, OptionList, Static, TabbedContent, TabPane
 from interface.tui.panes import EntriesPane, Pane, ReportsPane, SettingsPane
-from interface.tui.screens import NewEntryScreen, NewUserScreen
+from interface.tui.screens import EntryScreen, NewUserScreen, SyncImportScreen
 from interface.tui.widgets import Menu
 
 TABS = (("reports", "Reports", ReportsPane), ("entries", "Entries", EntriesPane), ("settings", "Settings", SettingsPane))
@@ -23,6 +23,7 @@ class UserScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         names = [user.username for user in self.users]
+        yield Static("FINANCEZ", id="headline")
         yield Menu([*names, None, "new"] if names else ["new"])
         yield Footer()
 
@@ -54,21 +55,26 @@ class MainScreen(Screen):
             for tab_id, title, pane in TABS:
                 with TabPane(title, id=tab_id):
                     yield pane(self.user)
-        # the latest message of the application, for example about the progress of a sync
         yield Static(id="log", markup=False)
         yield Footer()
 
     def on_mount(self):
         self.sub_title = self.user.username
-        self._sync(requested=False)
+        self._sync()
+
+    def action_new_entry(self):
+        self._load_entry_form()
+
+    def on_entries_pane_opened(self, event: EntriesPane.Opened):
+        self._load_entry_form(event.currency, event.entry)
 
     # its own group, so that it does not cancel a running sync
-    @work(thread=True, exclusive=True, group="new_entry")
-    def action_new_entry(self):
-        currency = selected_currency(self.user)
+    @work(thread=True, exclusive=True, group="entry_form")
+    def _load_entry_form(self, currency=None, entry=None):
+        currency = currency or selected_currency(self.user)
         accounts = [pair for group in list_account_groups(self.user) for pair in self._labelled(group.accounts)]
         if not get_current_worker().is_cancelled:
-            self.app.call_from_thread(self._open_new_entry, currency, accounts)
+            self.app.call_from_thread(self._open_entry_form, currency, accounts, entry)
 
     def _labelled(self, accounts, prefix=""):
         """The id and the full name of the accounts and their subaccounts."""
@@ -76,54 +82,63 @@ class MainScreen(Screen):
             yield account.id, prefix + account.name
             yield from self._labelled(account.children, f"{prefix}{account.name} / ")
 
-    def _open_new_entry(self, currency, accounts):
+    def _open_entry_form(self, currency, accounts, entry):
         # the user may have opened something else in the meantime
         if self.app.screen is not self:
             return
         if not currency or not accounts:
             self.notify("An entry needs a selected currency and accounts", severity="warning")
             return
-        self.app.push_screen(NewEntryScreen(self.user, currency, accounts), self._entry_added)
+        self.app.push_screen(EntryScreen(self.user, currency, accounts, entry), self._entry_saved)
 
-    def _entry_added(self, entry):
+    def _entry_saved(self, entry):
         if entry:
             self.log_line(f"Saved: {entry.date} {entry.debit} / {entry.credit} {entry.total:.2f} {entry.comment}")
             self.query_one(TabbedContent).active_pane.query_one(Pane).action_reload()
 
     def action_sync(self):
-        self._sync(requested=True)
+        self._sync()
 
     def log_line(self, message):
         """Show a message in the line at the bottom."""
         self.query_one("#log", Static).update(f"{datetime.now():%H:%M:%S} {message}")
 
-    @work(thread=True)
-    def _sync(self, requested):
-        service = ClientSyncService(self.user, on_progress=lambda step: self.app.call_from_thread(self.log_line, f"Sync: {step} ..."))
-        result = service.sync() if service.is_enabled() else None
-        self.app.call_from_thread(self._show_sync_result, result, requested)
+    def _service(self):
+        return ClientSyncService(self.user, on_progress=lambda step: self.app.call_from_thread(self.log_line, f"Sync: {step} ..."))
 
-    def _show_sync_result(self, result, requested):
-        """Without a request of the user only news and problems are shown."""
-        self.log_line(self._describe_sync(result))
-        if result is None:
-            if requested:
-                self.notify("Client sync is not configured", severity="warning")
+    @work(thread=True, group="sync")
+    def _sync(self):
+        service = self._service()
+        result = service.fetch() if service.is_enabled() else None
+        self.app.call_from_thread(self._show_fetched, result)
+
+    def _show_fetched(self, result):
+        if result is None or result.busy or result.error or not result.pending:
+            self.log_line(self._describe_sync(result))
             return
-        if result.busy:
-            if requested:
-                self.notify("A sync is already running", severity="warning")
-            return
-        lines = [f"{e.date} {e.debit} / {e.credit} {e.total:.3f} {e.comment}" for e in result.imported]
-        if lines:
-            self.notify("\n".join(lines), title=f"{len(lines)} new entries from client", markup=False, timeout=15)
+        self.log_line(f"Sync: {len(result.pending)} new entries from the client")
+        ids = [entry.id for entry in result.pending]
+        self.app.push_screen(SyncImportScreen(result.pending, result.failed), lambda choice: self._decided(choice, ids))
+
+    def _decided(self, choice, ids):
+        if choice is None:
+            self.log_line(f"Sync: {len(ids)} entries stay on the client")
+        else:
+            self._finish_sync(choice, ids)
+
+    @work(thread=True, group="sync")
+    def _finish_sync(self, choice, ids):
+        service = self._service()
+        result = service.import_entries(ids) if choice == "import" else service.discard(ids)
+        self.app.call_from_thread(self._show_finished, result, choice, len(ids))
+
+    def _show_finished(self, result, choice, count):
+        if result.busy or result.error or choice == "import":
+            self.log_line(self._describe_sync(result))
+        else:
+            self.log_line(f"Sync: {count} entries declined and removed from the client")
+        if result.imported:
             self.query_one(TabbedContent).active_pane.query_one(Pane).action_reload()
-        if result.failed:
-            self.notify(f"{len(result.failed)} entries could not be imported (still on the client)", severity="error", timeout=15)
-        if result.error:
-            self.notify(result.error, title="Sync failed", severity="error", markup=False, timeout=15)
-        if requested and not lines and not result.failed and not result.error:
-            self.notify("Nothing new on the client")
 
     @staticmethod
     def _describe_sync(result):
@@ -135,6 +150,10 @@ class MainScreen(Screen):
         if result.error:
             # only the first line, there is no room for more
             return f"Sync failed: {result.error.splitlines()[0]} ({counts})"
+        if not result.imported and not result.failed:
+            return "Sync finished: nothing new on the client"
+        if not result.imported:
+            return f"Sync finished: {len(result.failed)} invalid entries stay on the client"
         return f"Sync finished: {counts}"
 
     def action_show_tab(self, tab_id):
@@ -158,10 +177,11 @@ class FinancezApp(App):
     $page: 70%;
     HeaderIcon { display: none; }
     UserScreen { align: center middle; }
+    UserScreen #headline { width: 40; padding: 0 2; margin-bottom: 1; text-style: bold; }
     UserScreen OptionList { width: 40; height: auto; max-height: 80%; border: none; background: transparent; }
     UserScreen OptionList:focus { border: none; background-tint: transparent; }
-    NewEntryScreen OptionList > .option-list--option-highlighted,
-    NewEntryScreen OptionList:focus > .option-list--option-highlighted,
+    EntryScreen OptionList > .option-list--option-highlighted,
+    EntryScreen OptionList:focus > .option-list--option-highlighted,
     UserScreen OptionList > .option-list--option-highlighted,
     UserScreen OptionList:focus > .option-list--option-highlighted,
     UserScreen OptionList > .option-list--option-hover {
@@ -175,21 +195,26 @@ class FinancezApp(App):
     }
     NewUserScreen #error { width: 40; }
     /* one centered column, as wide as the two lists of accounts together */
-    NewEntryScreen #form { height: 1fr; align-horizontal: center; }
-    NewEntryScreen #form > * { width: 1fr; max-width: $page; }
-    NewEntryScreen .title { padding: 0 1; text-style: bold; }
-    NewEntryScreen Input, NewEntryScreen Input:focus {
+    EntryScreen #form { height: 1fr; align-horizontal: center; }
+    EntryScreen #form > * { width: 1fr; max-width: $page; }
+    EntryScreen .title { padding: 0 1; text-style: bold; }
+    EntryScreen Input, EntryScreen Input:focus {
         height: 1; margin-top: 1; padding: 0 1; border: none; background: transparent; background-tint: transparent;
     }
-    NewEntryScreen Horizontal { height: 1fr; margin-top: 1; }
+    EntryScreen Horizontal { height: 1fr; margin-top: 1; }
     /* the two lists share the width of the page */
-    NewEntryScreen Horizontal > Vertical { width: 1fr; }
-    NewEntryScreen OptionList, NewEntryScreen OptionList:focus {
+    EntryScreen Horizontal > Vertical { width: 1fr; }
+    EntryScreen OptionList, EntryScreen OptionList:focus {
         height: 1fr; border: none; background: transparent; background-tint: transparent;
     }
     /* shows which of the two lists has the focus */
-    NewEntryScreen OptionList:focus > .option-list--option-highlighted { background: #3a3a3a; }
-    NewEntryScreen #error { padding: 0 1; height: 1; }
+    EntryScreen OptionList:focus > .option-list--option-highlighted { background: #3a3a3a; }
+    EntryScreen #error { padding: 0 1; height: 1; }
+    EntryScreen #search { display: none; }
+    EntryScreen.searching #search { display: block; }
+    SyncImportScreen { align-horizontal: center; }
+    SyncImportScreen .title { width: 1fr; max-width: $page; padding: 0 1; margin-bottom: 1; text-style: bold; }
+    SyncImportScreen VimDataTable { width: auto; min-width: $page; max-width: 100%; height: 1fr; }
     SymbolScreen { align: center middle; background: ansi_default; }
     SymbolScreen Static { width: auto; margin-bottom: 1; }
     SymbolScreen Input, SymbolScreen Input:focus {

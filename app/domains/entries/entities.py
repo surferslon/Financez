@@ -11,6 +11,8 @@ class Entry:
     credit: str
     total: Decimal
     comment: str
+    debit_id: int | None = None
+    credit_id: int | None = None
 
 
 @dataclass(frozen=True)

@@ -65,8 +65,11 @@ def test_progress(setup, broken):
     assert steps == [
         "sending accounts and currencies",
         "receiving entries",
-        "importing entry 1 of 1",
-        "removing the imported entries from the client",
+        "checking entry 1 of 1",
+        "receiving entries",
+        "checking entry 1 of 1",
+        "importing 1 entries",
+        "removing the entries from the client",
     ]
     # reporting the progress never gets in the way of the exchange
     assert not result.error and client.deleted == [7]
@@ -128,7 +131,8 @@ def test_only_one_sync_at_a_time(setup):
 
     class SyncingTwice(FakeClient):
         def get_entries(self, username):
-            second_results.append(ClientSyncService(user, api=second_client).sync())
+            if not second_results:
+                second_results.append(ClientSyncService(user, api=second_client).sync())
             return self.entries
 
     first = ClientSyncService(user, api=SyncingTwice([entry])).sync()
@@ -138,3 +142,25 @@ def test_only_one_sync_at_a_time(setup):
     assert (first.busy, len(first.imported), len(imported(user))) == (False, 1, 1)
     # the lock is free again
     assert not ClientSyncService(user, api=FakeClient()).sync().busy
+
+
+def test_fetch_imports_nothing(setup):
+    user, entry = setup
+    client = FakeClient([entry])
+    result = ClientSyncService(user, api=client).fetch()
+    assert [(e.id, e.debit, e.credit, e.total) for e in result.pending] == [(7, "food", "cash", Decimal("12.34"))]
+    assert (result.imported, client.deleted, imported(user)) == ([], [], [])
+
+
+def test_import_only_the_accepted_entries_still_on_the_client(setup):
+    user, entry = setup
+    client = FakeClient([entry, {**entry, "id": 8}])
+    result = ClientSyncService(user, api=client).import_entries([7, 9])
+    assert (len(result.imported), client.deleted, len(imported(user))) == (1, [7], 1)
+
+
+def test_discard(setup):
+    user, entry = setup
+    client = FakeClient([entry])
+    ClientSyncService(user, api=client).discard([7])
+    assert (client.deleted, imported(user)) == ([7], [])

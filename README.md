@@ -4,7 +4,7 @@ Accounting app
 ## Run
 Requires [uv](https://docs.astral.sh/uv/).
 
-- `make run` starts the terminal UI; `i` creates a new entry, `s` syncs with the client
+- `make run` starts the terminal UI; `i` creates a new entry, `enter` in the list of entries edits one, `s` syncs with the client
 - `make test` runs the tests in `tests/`
 
 Other commands, from `app/`: `uv run python -m interface.cli --help`

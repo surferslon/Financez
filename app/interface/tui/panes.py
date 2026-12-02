@@ -10,25 +10,17 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
+from textual.message import Message
 from textual.widgets import DataTable, Static
 from textual.worker import get_current_worker
 from infra.errors import ValidationError
 from interface.tui.screens import SymbolScreen
 from services.reports.yearly import YEARS, month_report, year_report
 from interface.tui.constants import BY_MONTH, BY_YEAR, ENTRY_COLUMNS, SIDES, SUMS
-from interface.tui.widgets import BarChart, SideChooser, VimDataTable, VimTree
+from interface.tui.widgets import BarChart, SideChooser, VimDataTable, VimTree, amount, entry_row
 
 
 GROUPINGS = ((month_report, "%m", "%Y-%m"), (year_report, "%Y", "%Y"))
-
-def amount(value):
-    return Text(f"{value:.2f}", justify="right")
-
-
-def entry_row(entry):
-    # Text() keeps user input from being interpreted as markup
-    return str(entry.date), Text(entry.debit), Text(entry.credit), amount(entry.total), Text(entry.comment)
-
 
 def summary_line(periods, balance_groups):
     """The sums of the periods, followed by the current balances, each group separated by "||"."""
@@ -278,8 +270,18 @@ class EntriesPane(Pane):
     BINDINGS = period_bindings("month")
     CONTENT = VimDataTable
 
+    class Opened(Message):
+        """The user wants to edit the entry."""
+
+        def __init__(self, currency, entry):
+            super().__init__()
+            self.currency = currency
+            self.entry = entry
+
     def __init__(self, user):
         super().__init__(user)
+        self.currency = None
+        self.entries = []
         self.month = date.today().replace(day=1)
 
     def compose(self) -> ComposeResult:
@@ -305,9 +307,16 @@ class EntriesPane(Pane):
         status = f"{currency.name}, {len(entries)} entries" if currency else "no currency selected"
         self.query_one(".status", Static).update(f"{month:%Y-%m} | {status}")
         table = self.query_one(VimDataTable)
+        # the cursor stays at its entry, for example after editing it
+        selected = self.entries[table.cursor_row].id if self.entries else None
+        self.currency, self.entries = currency, entries
         table.clear()
         for entry in entries:
             table.add_row(*entry_row(entry))
+        table.move_cursor(row=next((row for row, entry in enumerate(entries) if entry.id == selected), 0))
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        self.post_message(self.Opened(self.currency, self.entries[event.cursor_row]))
 
 
 class SettingsPane(Pane):

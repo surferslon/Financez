@@ -22,5 +22,12 @@ class EntryQuery:
     @staticmethod
     def _entity(model):
         return Entry(
-            id=model.id, date=model.date, debit=model.acc_dr.name, credit=model.acc_cr.name, total=model.total, comment=model.comment
+            id=model.id,
+            date=model.date,
+            debit=model.acc_dr.name,
+            credit=model.acc_cr.name,
+            total=model.total,
+            comment=model.comment,
+            debit_id=model.acc_dr_id,
+            credit_id=model.acc_cr_id,
         )
